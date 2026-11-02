@@ -94,7 +94,8 @@ def novedad(cur, e: Dict[str, Any], match_ids: List[int]) -> None:
     n = len(match_ids)
     if e["tipo"] == "buscar_inmueble":
         nombre = (scalar(cur, "SELECT nombre FROM clientes_agente WHERE id = %s", (e["cliente_id"],)) or "tu cliente").split(" ")[0]
-        texto = f"Encontré {'una opción nueva' if n == 1 else f'{n} opciones nuevas'} para {nombre}. Míralas y cuéntame qué le parecen."
+        texto = (f"Encontré una opción nueva para {nombre}. Mírala y cuéntame qué le parece." if n == 1 else
+                 f"Encontré {n} opciones nuevas para {nombre}. Míralas y cuéntame qué le parecen.")
     else:
         texto = f"Encontré {'un comprador nuevo' if n == 1 else f'{n} compradores nuevos'} para tu inmueble."
     registrar(cur, e["id"], "findy", "novedad", texto, {"match_ids": match_ids})

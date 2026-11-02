@@ -505,9 +505,48 @@ def _en(claves: set, *textos) -> bool:
     return False
 
 
+# Palabras de aviso que a veces quedan pegadas al barrio («Alquiler Santa María de los Ángeles»).
+_PREFIJO_AVISO = re.compile(r"^\s*(?:(?:se\s+)?(?:alquiler|arriendo|arrienda|venta|vende)\s+(?:en\s+)?)+", re.I)
+
+
+def _nombre_lugar(nombre: Optional[str]) -> Optional[str]:
+    if not nombre:
+        return nombre
+    limpio = _PREFIJO_AVISO.sub("", nombre).strip()
+    return limpio or nombre
+
+
+def _en_estricto(claves: set, *textos) -> bool:
+    """Como `_en`, pero una clave de una sola palabra («campestre», «lomas») solo cuenta si es el texto
+    completo: dentro de una frase aparece en otros barrios («Laureles Campestre», «Envigado lomas»)."""
+    for t in textos:
+        k = _clave(t)
+        if not k:
+            continue
+        for c in claves:
+            if not c:
+                continue
+            if k == c or (" " in c and f" {c} " in f" {k} "):
+                return True
+    return False
+
+
+def _en_zona(nombre: str, claves: set, municipio: Optional[str], p: Dict[str, Any]) -> bool:
+    """¿El inmueble queda en esa zona? Si está en otro municipio, no. El nombre pedido («poblado»)
+    cuenta en el barrio, la zona, el título o la ciudad; sus subbarrios también, pero uno de una sola
+    palabra («campestre», «lomas») solo si es el texto completo. Antes «Laureles Campestre» o
+    «Envigado lomas de los mesa» contaban como El Poblado."""
+    ciudad = _clave(p.get("ciudad"))
+    g = gazetteer()
+    if municipio and ciudad and ciudad != municipio and ciudad in g.municipios:
+        return False
+    textos = (p.get("barrio"), p.get("zona"), p.get("titulo"), None if ciudad in g.municipios else p.get("ciudad"))
+    return _en({_clave(nombre)}, *textos) or _en_estricto(claves, *textos)
+
+
 def _puntuar(p: Dict[str, Any], ped: Dict[str, Any], ub: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     cumple, no_cumple = [], []
-    nombre_lugar = p.get("barrio") or p.get("ciudad") or "?"
+    nombre_lugar = _nombre_lugar(p.get("barrio")) or p.get("ciudad") or "?"
 
     # Exclusiones: fuera.
     if ub["excluidas"] and _en(ub["excluidas"], p.get("barrio"), p.get("zona"), p.get("titulo")):
@@ -518,7 +557,7 @@ def _puntuar(p: Dict[str, Any], ped: Dict[str, Any], ub: Dict[str, Any]) -> Opti
     hay_ub = bool(ub["zonas"] or ub["municipios"] or ub["anclas"])
     if hay_ub:
         s_ub = 0.0
-        if ub["zonas"] and any(_en(cl, p.get("barrio"), p.get("zona"), p.get("titulo")) for _, cl, _ in ub["zonas"]):
+        if ub["zonas"] and any(_en_zona(n, cl, m, p) for n, cl, m in ub["zonas"]):
             s_ub = 1.0
         elif ub["municipios"] and (_clave(p.get("ciudad")) in ub["municipios"]
                                    or _en(ub["municipios"], p.get("barrio"), p.get("zona"))):
