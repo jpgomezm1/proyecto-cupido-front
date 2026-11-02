@@ -152,7 +152,6 @@ details.otros .inner{ padding:0 20px 22px; }
 @media (max-width:480px){ .hero h1{ font-size:28px; } }
 """
 
-_WA_CUENTA = brand.wa_link("Hola, quiero mi cuenta de Fynder (con las 2 llaves de prueba).")
 _WA_AYUDA = brand.wa_link("Hola, necesito ayuda para conectar Fynder a mi IA.")
 
 _MAIN = """
@@ -203,9 +202,9 @@ _MAIN = """
   </section>
 
   <section class="section card cuenta" aria-labelledby="cuenta-titulo">
-    <p><b id="cuenta-titulo">¿No tienes cuenta? Pídela por WhatsApp</b><br><span class="muted">Te la
-      creamos con tu correo y clave, e incluye 2 llaves de prueba.</span></p>
-    <a class="btn btn-primary" href="__WA_CUENTA__" target="_blank" rel="noopener noreferrer">Pedir mi cuenta</a>
+    <p><b id="cuenta-titulo">¿No tienes cuenta? Créala gratis</b><br><span class="muted">En 1 minuto, con
+      tu correo; al verificar tu celular recibes 2 llaves de prueba. Luego vuelve y conecta.</span></p>
+    <a class="btn btn-primary" href="__URL_REGISTRO__" target="_blank" rel="noopener noreferrer">Crear mi cuenta</a>
   </section>
 
   <section class="section" aria-labelledby="ejemplos-titulo">
@@ -340,7 +339,7 @@ if (location.hash === '#otros') document.getElementById('otros').open = true;
 
 def _build_page() -> str:
     body = ('<div class="wrap">' + brand.header("Para agentes")
-            + _MAIN.replace("__WA_CUENTA__", html.escape(_WA_CUENTA)).replace("__WA_AYUDA__", html.escape(_WA_AYUDA))
+            + _MAIN.replace("__URL_REGISTRO__", html.escape(f"{brand.frontend_url()}/registro?desde=mcp")).replace("__WA_AYUDA__", html.escape(_WA_AYUDA))
             + brand.footer() + "</div>")
     return brand.page("Conecta Fynder a tu IA · Fynder", body, extra_css=_CSS, scripts=_SCRIPT)
 
