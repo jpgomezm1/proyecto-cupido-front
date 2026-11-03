@@ -451,7 +451,10 @@ def bitacora(user_id: int, encargo_id: int, limite: int = 80) -> List[Dict[str, 
             d["opciones"] = [salida_m[int(i)] for i in d["match_ids"] if int(i) in salida_m]
             if f["tipo"] == "novedad" and not d["opciones"]:
                 continue
-        out.append({"id": f["id"], "autor": f["autor"], "tipo": f["tipo"], "texto": f["texto"], "datos": d,
+        texto = f["texto"]
+        if texto and "una opción nueva" in texto:   # mensajes guardados antes de corregir el singular
+            texto = texto.replace("Míralas y cuéntame qué le parecen", "Mírala y cuéntame qué le parece")
+        out.append({"id": f["id"], "autor": f["autor"], "tipo": f["tipo"], "texto": texto, "datos": d,
                     "respondida": f["respondida"], "created_at": f["created_at"].isoformat()})
     return out
 
