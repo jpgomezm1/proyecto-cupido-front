@@ -128,85 +128,59 @@ def oauth_login_routes():
 
 _CSS = """
 body{ display:flex; flex-direction:column; }
-main{ flex:1; display:flex; align-items:center; padding:12px 0 8px; }
-h1,.titulo{ font-family:'Poppins','Inter',sans-serif; }
+main{ flex:1; display:flex; align-items:center; justify-content:center; padding:24px 0; }
+.solo{ width:100%; max-width:380px; margin:0 auto; }
+h1{ font-family:'Poppins','Inter',sans-serif; text-align:center; font-size:24px; letter-spacing:-.02em; margin-top:22px; }
+.quien{ text-align:center; color:var(--muted); font-size:13.5px; margin-top:6px; }
+.quien b{ color:var(--text); font-weight:600; }
 .findy{ display:flex; justify-content:center; margin-bottom:12px; }
 .findy img{ height:56px; width:56px; object-fit:contain; }
-.card h1{ text-align:center; font-size:22px; }
-.card .lead{ text-align:center; font-size:14.5px; margin-top:6px; }
 .olvido{ text-align:center; font-size:13.5px; margin-top:14px; }
-.destino{ text-align:center; font-size:14px; margin:14px 0 4px; }
-.destino span{ color:var(--muted); }
-.seguro{ text-align:center; color:var(--muted); font-size:12.5px; margin-top:16px; line-height:1.55; }
-.nueva{ text-align:center; font-size:14px; margin-top:18px; padding-top:16px; border-top:1px solid var(--border); }
 /* Las dos apps conectándose */
-.enlace{ display:flex; align-items:center; justify-content:center; gap:10px; margin:16px 0 6px; }
-.enlace .app{ display:flex; align-items:center; gap:8px; border:1px solid var(--border); background:var(--surface-2);
-              border-radius:999px; padding:6px 12px 6px 6px; font-size:13.5px; font-weight:600; }
-.enlace .app img{ width:26px; height:26px; border-radius:8px; }
-.enlace .app .ini{ width:26px; height:26px; border-radius:8px; display:grid; place-items:center; background:#D97757;
-                   color:#fff; font-weight:800; font-size:13px; }
-.enlace .linea{ width:28px; height:2px; background:linear-gradient(90deg,transparent,var(--brand),transparent); }
-/* Columna de la izquierda (solo en computador) */
-.duo{ display:grid; gap:28px; width:100%; align-items:center; }
-.lado{ display:none; }
-@media (min-width:900px){
-  .wrap-login{ max-width:1040px; }
-  .duo{ grid-template-columns:minmax(0,1.05fr) minmax(0,420px); gap:56px; }
-  .lado{ display:block; }
-}
-.lado .findy3d{ height:150px; width:auto; filter:drop-shadow(0 18px 30px rgba(0,0,0,.45)); }
-.lado .titulo{ font-size:38px; line-height:1.08; letter-spacing:-.02em; font-weight:700; margin-top:14px; }
-.lado .titulo em{ font-style:normal; color:var(--brand); }
-.lado .lead{ margin-top:12px; max-width:440px; }
-.pedidos{ list-style:none; margin-top:22px; display:grid; gap:10px; max-width:460px; }
-.pedidos li{ border:1px solid var(--border); background:var(--surface-1); border-radius:14px; padding:12px 14px;
-             font-size:14px; color:var(--text); }
-.pedidos li b{ display:block; font-size:11px; letter-spacing:.12em; text-transform:uppercase; color:var(--brand); margin-bottom:3px; }
-.premio{ display:inline-flex; align-items:center; gap:8px; margin-top:18px; font-size:13.5px; font-weight:600;
-         color:var(--brand-hi); background:var(--brand-soft); border-radius:999px; padding:7px 13px; }
+.enlace{ display:flex; align-items:center; justify-content:center; gap:14px; }
+.enlace .ico{ width:52px; height:52px; border-radius:16px; display:grid; place-items:center; border:1px solid var(--border);
+              background:var(--surface-2); }
+.enlace .ico img{ width:30px; height:30px; }
+.enlace .ini{ background:#D97757; border-color:#D97757; color:#fff; font:800 22px/1 'Poppins','Inter',sans-serif; }
+.enlace .puntos{ display:flex; gap:5px; }
+.enlace .puntos i{ width:5px; height:5px; border-radius:50%; background:var(--brand); opacity:.35; animation:pulso 1.4s infinite; }
+.enlace .puntos i:nth-child(2){ animation-delay:.2s } .enlace .puntos i:nth-child(3){ animation-delay:.4s }
+@keyframes pulso{ 50%{ opacity:1 } }
+form.solo{ margin-top:28px; }
+form .field:first-of-type{ margin-top:0; }
+.chk span{ font-size:13px; color:var(--muted); }
+.enlaces{ display:flex; justify-content:center; gap:10px; margin-top:18px; font-size:13.5px; color:var(--muted); }
+.alert-error{ margin:16px 0 0; }
+.topbar{ justify-content:center; }
+.enlaces a{ text-decoration:none; }
+.enlaces a:hover{ text-decoration:underline; }
+main{ padding-bottom:64px; }
 """
 
 _WA_CLAVE = brand.wa_link("Hola, olvidé mi clave de Fynder y necesito recuperarla.")
 
 _LOGIN_BODY = """
-<div class="wrap wrap-login">__HEADER__
+<div class="wrap wrap-sm">__HEADER__
 <main>
- <div class="duo">
-  <section class="lado" aria-label="Qué ganas al conectar">
-    <img class="findy3d" src="__FINDY3D__" alt="" aria-hidden="true">
-    <p class="titulo">Fynder, dentro de <em>tu IA</em></p>
-    <p class="lead">Pídele a Claude o a ChatGPT lo que necesitas con tus clientes y responde con el inventario, los compradores y el mercado de Fynder.</p>
-    <ul class="pedidos">
-      <li><b>Para tu cliente</b>«Búscale un apto en Laureles de 3 habitaciones hasta $600 millones»</li>
-      <li><b>Para tu inmueble</b>«¿Quién está buscando algo como mi apartamento de 90 m² en Envigado?»</li>
-      <li><b>Para captar</b>«¿A cuánto capto una casa en Loma de las Brujas?»</li>
-    </ul>
-    <p class="premio">★ Ganas 300 Fyns al conectar, y 5 veces más Fyns por usar Fynder desde tu IA</p>
-  </section>
-  <form class="card" method="post" action="/oauth/login" style="width:100%">
-    <div class="findy"><img src="__FINDY__" alt="Findy, el asistente de Fynder"></div>
-    <h1>Conecta Fynder con tu IA</h1>
-    <p class="lead">Inicia sesión con tu cuenta de Fynder para autorizar la conexión.</p>
-    __DESTINO__
+ <div class="solo">
+  __DESTINO__
+  <form class="solo" method="post" action="/oauth/login">
     __ERROR__
     <input type="hidden" name="rid" value="__RID__">
-    <div class="field"><label for="email">Correo electrónico</label>
+    <div class="field"><label for="email">Correo</label>
       <input id="email" name="email" type="email" value="__EMAIL__" placeholder="tucorreo@ejemplo.com"
              autocomplete="email" required autofocus __DESCRIBED__></div>
-    <div class="field"><label for="password">Clave</label>
+    <div class="field"><label for="password">Clave de Fynder</label>
       <div class="pwd">
         <input id="password" name="password" type="password" placeholder="••••••••"
                autocomplete="current-password" required __DESCRIBED__>
         <button type="button" id="ver-clave" aria-controls="password" aria-pressed="false">Mostrar</button>
       </div></div>
     <label class="chk" for="acepta_terminos"><input type="checkbox" id="acepta_terminos" name="acepta_terminos" value="1" required>
-      <span>Acepto los <a href="__URL_TERMINOS__" target="_blank" rel="noopener">términos de uso y el tratamiento de mis datos</a> de Fynder</span></label>
-    <button type="submit" class="btn btn-primary btn-block" style="margin-top:20px">Iniciar sesión y autorizar</button>
-    <p class="olvido">¿Olvidaste tu clave? <a href="__WA_CLAVE__" target="_blank" rel="noopener noreferrer">Escríbenos por WhatsApp</a></p>
-    <p class="seguro">Conexión segura. Al autorizar, tu asistente de IA podrá consultar Fynder en tu nombre.
-      Puedes revocar el acceso cuando quieras.</p>
-    <p class="nueva">¿Aún no tienes cuenta? <a href="__URL_REGISTRO__" target="_blank" rel="noopener">Créala gratis</a> y vuelve aquí para conectar.</p>
+      <span>Acepto los <a href="__URL_TERMINOS__" target="_blank" rel="noopener">términos y el tratamiento de datos</a></span></label>
+    <button type="submit" class="btn btn-primary btn-block" style="margin-top:18px">Autorizar</button>
+    <p class="enlaces"><a href="__WA_CLAVE__" target="_blank" rel="noopener noreferrer">¿Olvidaste tu clave?</a><span>·</span>
+      <a href="__URL_REGISTRO__" target="_blank" rel="noopener">Crear cuenta</a></p>
   </form>
  </div>
 </main>
@@ -233,12 +207,14 @@ def _render_login(rid: str, error: str = "", email: str = "", destino: Optional[
     err_html = (f'<div class="alert-error" id="login-error" role="alert">{html.escape(error)}</div>'
                 if error else "")
     d = destino or {"nombre": "Una aplicación", "host": "desconocido", "conocido": False}
+    nombre = html.escape(d["nombre"])
     inicial = html.escape((d["nombre"] or "?")[:1].upper())
     destino_html = (
-        f'<div class="enlace" aria-hidden="true"><span class="app"><span class="ini">{inicial}</span>{html.escape(d["nombre"])}</span>'
-        f'<span class="linea"></span><span class="app"><img src="/favicon.png" alt="">Fynder</span></div>'
-        f'<p class="destino"><b>{html.escape(d["nombre"])}</b> quiere acceder a tu cuenta de Fynder'
-        f' <span>({html.escape(d["host"])})</span></p>')
+        f'<div class="enlace" aria-hidden="true"><span class="ico ini">{inicial}</span>'
+        f'<span class="puntos"><i></i><i></i><i></i></span>'
+        f'<span class="ico"><img src="/favicon.png" alt=""></span></div>'
+        f'<h1>Conecta Fynder con {nombre}</h1>'
+        f'<p class="quien"><b>{nombre}</b> ({html.escape(d["host"])}) podrá consultar tu cuenta. Lo revocas cuando quieras.</p>')
     if not d["conocido"]:
         destino_html += ('<div class="alert-error" role="alert">Esta conexión no es de Claude ni de ChatGPT. '
                          'Autorízala solo si tú mismo agregaste esta aplicación; si alguien te mandó este '
@@ -247,7 +223,6 @@ def _render_login(rid: str, error: str = "", email: str = "", destino: Optional[
             .replace("__HEADER__", brand.header())
             .replace("__FOOTER__", brand.footer())
             .replace("__FINDY__", brand.FINDY)
-            .replace("__FINDY3D__", brand.findy_3d("enchufe"))
             .replace("__URL_REGISTRO__", html.escape(f"{brand.frontend_url()}/registro?desde=mcp"))
             .replace("__WA_CLAVE__", html.escape(_WA_CLAVE))
             .replace("__URL_TERMINOS__", html.escape(url_terminos()))
