@@ -25,6 +25,63 @@ except ImportError:
     scraper_log = None
 
 
+def _sin_tildes(s):
+    import unicodedata
+    return ''.join(c for c in unicodedata.normalize('NFD', s) if unicodedata.category(c) != 'Mn')
+
+
+# Etiqueta de la ficha de Wasi -> campo. Wasi cambia el texto de vez en cuando
+# («Habitaciones:» pasó a «Alcobas:», «Tipo Inmueble:» a «Tipo de inmueble:»…):
+# cada campo acepta todas las variantes conocidas, sin tildes y en minúscula.
+_ETIQUETAS_WASI = {
+    'pais': ('pais',),
+    'departamento': ('departamento', 'provincia'),
+    'ciudad': ('ciudad',),
+    'zona': ('zona / barrio', 'zona', 'barrio'),
+    'area_construida': ('area construida', 'area privada'),
+    'area_lote': ('area lote', 'area de lote', 'area terreno'),
+    'habitaciones': ('alcobas', 'habitaciones', 'dormitorios'),
+    'banos': ('banos',),
+    'parqueaderos': ('garajes', 'garaje', 'parqueaderos', 'parqueadero'),
+    'estrato': ('estrato',),
+    'piso': ('piso', 'nivel'),
+    'ano_construccion': ('ano construccion', 'ano de construccion'),
+    'tipo_propiedad': ('tipo de inmueble', 'tipo inmueble'),
+    'negocio': ('negocio',),
+    'estado': ('estado',),
+    'administracion': ('valor administracion', 'administracion'),
+}
+
+
+def campos_ficha_wasi(soup):
+    """Lee la lista de datos de la publicación (div.list-info-1a) como {campo: texto}."""
+    lista = soup.find('div', class_='list-info-1a')
+    if not lista:
+        return {}
+    por_etiqueta = {}
+    for li in lista.find_all('li'):
+        etiqueta, sep, valor = li.get_text(' ', strip=True).partition(':')
+        if sep:
+            por_etiqueta.setdefault(_sin_tildes(etiqueta).strip().lower(), valor.strip())
+    campos = {}
+    for campo, variantes in _ETIQUETAS_WASI.items():
+        for v in variantes:
+            if por_etiqueta.get(v):
+                campos[campo] = por_etiqueta[v]
+                break
+    return campos
+
+
+def _entero(texto):
+    m = re.search(r'\d+', texto or '')
+    return int(m.group()) if m else None
+
+
+def _area(texto):
+    m = re.search(r'(\d+(?:[.,]\d+)?)', texto or '')
+    return float(m.group(1).replace(',', '.')) if m else None
+
+
 class WasiScraper:
     """Clase para scrapear propiedades de Wasi con enriquecimiento AI"""
 
@@ -254,27 +311,9 @@ class WasiScraper:
         else:
             data['codigo_propiedad'] = code_match.group(1)
 
-        # Tipo de propiedad - desde list-info-1a
-        tipo_li = None
-        for li in soup.find_all('li'):
-            if 'Tipo Inmueble:' in li.text:
-                tipo_li = li
-                break
-        if tipo_li:
-            data['tipo_propiedad'] = tipo_li.text.replace('Tipo Inmueble:', '').strip()
-        else:
-            data['tipo_propiedad'] = None
-
-        # Estado - buscar en estado del inmueble
-        estado_li = None
-        for li in soup.find_all('li'):
-            if 'Estado:' in li.text:
-                estado_li = li
-                break
-        if estado_li:
-            data['estado'] = estado_li.text.replace('Estado:', '').strip()
-        else:
-            data['estado'] = 'Disponible'
+        campos = campos_ficha_wasi(soup)
+        data['tipo_propiedad'] = campos.get('tipo_propiedad')
+        data['estado'] = campos.get('estado') or 'Disponible'
 
         return data
 
@@ -282,23 +321,10 @@ class WasiScraper:
         """Extrae información de ubicación"""
         data = {}
 
-        # Buscar en list-info-1a con estructura específica
-        list_info = soup.find('div', class_='list-info-1a')
-        if list_info:
-            for li in list_info.find_all('li'):
-                text = li.text.strip()
-                if 'País:' in text:
-                    data['pais'] = text.replace('País:', '').strip()
-                elif 'Provincia:' in text:
-                    data['departamento'] = text.replace('Provincia:', '').strip()
-                elif 'Ciudad:' in text:
-                    data['ciudad'] = text.replace('Ciudad:', '').strip().rstrip('.')
-                elif 'Zona:' in text:
-                    data['zona'] = text.replace('Zona:', '').strip()
-                elif 'Nivel:' in text:
-                    nivel_text = text.replace('Nivel:', '').strip()
-                    if nivel_text.isdigit():
-                        data['piso'] = int(nivel_text)
+        campos = campos_ficha_wasi(soup)
+        for campo in ('pais', 'departamento', 'ciudad', 'zona'):
+            if campos.get(campo):
+                data[campo] = campos[campo].rstrip('.')
 
         # Defaults si no se encontró
         if 'pais' not in data:
@@ -358,47 +384,17 @@ class WasiScraper:
         """Extrae características físicas de la propiedad"""
         data = {}
 
-        # Buscar en list-info-1a con estructura específica
-        list_info = soup.find('div', class_='list-info-1a')
-        if list_info:
-            for li in list_info.find_all('li'):
-                text = li.text.strip()
-
-                # Área construida
-                if 'Área Construida:' in text or 'Área Privada:' in text:
-                    area_match = re.search(r'(\d+(?:[.,]\d+)?)\s*m', text)
-                    if area_match:
-                        data['area_construida'] = float(area_match.group(1).replace(',', '.'))
-
-                # Habitaciones
-                elif 'Habitaciones:' in text:
-                    hab_match = re.search(r'(\d+)', text)
-                    if hab_match:
-                        data['habitaciones'] = int(hab_match.group(1))
-
-                # Baños
-                elif 'Baños:' in text:
-                    bano_match = re.search(r'(\d+)', text)
-                    if bano_match:
-                        data['banos'] = int(bano_match.group(1))
-
-                # Garajes/Parqueaderos
-                elif 'Garaje:' in text or 'Parqueadero:' in text:
-                    garaje_match = re.search(r'(\d+)', text)
-                    if garaje_match:
-                        data['parqueaderos'] = int(garaje_match.group(1))
-
-                # Estrato
-                elif 'Estrato:' in text:
-                    estrato_match = re.search(r'(\d+)', text)
-                    if estrato_match:
-                        data['estrato'] = int(estrato_match.group(1))
-
-                # Año de construcción
-                elif 'Año de construcción:' in text:
-                    ano_match = re.search(r'(\d{4})', text)
-                    if ano_match:
-                        data['ano_construccion'] = int(ano_match.group(1))
+        campos = campos_ficha_wasi(soup)
+        if campos.get('area_construida'):
+            data['area_construida'] = _area(campos['area_construida'])
+        for campo in ('habitaciones', 'banos', 'parqueaderos', 'estrato', 'piso'):
+            if campos.get(campo) is not None:
+                valor = _entero(campos[campo])
+                if valor is not None:
+                    data[campo] = valor
+        ano = re.search(r'\d{4}', campos.get('ano_construccion') or '')
+        if ano:
+            data['ano_construccion'] = int(ano.group())
 
         # Defaults si no se encontró
         if 'area_construida' not in data:
@@ -423,7 +419,7 @@ class WasiScraper:
             # Filtrar características relevantes
             if text and len(text) < 100 and len(text) > 3:
                 # Evitar campos que ya extrajimos
-                if not any(keyword in text for keyword in ['País:', 'Provincia:', 'Ciudad:', 'Zona:', 'Habitaciones:', 'Baños:', 'Garaje:']):
+                if not any(keyword in text for keyword in ['País:', 'Provincia:', 'Ciudad:', 'Zona:', 'Habitaciones:', 'Alcobas:', 'Baños:', 'Garaje:', 'Garajes:']):
                     feature_texts.append(text)
 
         data['caracteristicas_adicionales'] = ' | '.join(list(set(feature_texts))[:20]) if feature_texts else None
@@ -434,18 +430,10 @@ class WasiScraper:
         """Extrae costos adicionales"""
         data = {}
 
-        # Buscar en list-info-1a con estructura específica
-        list_info = soup.find('div', class_='list-info-1a')
-        if list_info:
-            for li in list_info.find_all('li'):
-                text = li.text.strip()
-
-                # Administración
-                if 'Administración:' in text:
-                    admin_match = re.search(r'\$\s*([\d,.]+)', text)
-                    if admin_match:
-                        admin_value = admin_match.group(1).replace('.', '').replace(',', '')
-                        data['administracion'] = int(admin_value) if admin_value.isdigit() else None
+        admin_match = re.search(r'\$\s*([\d,.]+)', campos_ficha_wasi(soup).get('administracion') or '')
+        if admin_match:
+            admin_value = admin_match.group(1).replace('.', '').replace(',', '')
+            data['administracion'] = int(admin_value) if admin_value.isdigit() else None
 
         # Buscar predial en la descripción adicional
         html_text = soup.get_text()
