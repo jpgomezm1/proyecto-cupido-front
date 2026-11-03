@@ -672,7 +672,7 @@ def listar_desbloqueos(user_id: int, limit: int = 50, offset: int = 0) -> Dict[s
                    v.tipo_propiedad AS v_tipo, v.area AS v_area, v.barrio AS v_barrio, v.municipio AS v_municipio,
                    v.habitaciones AS v_hab, v.intencion AS v_intencion, v.plazo AS v_plazo, v.resultado AS v_resultado,
                    r.id AS reporte_id, r.reembolsado,
-                   s.estado AS seg_estado, s.nota AS seg_nota, s.recordatorio AS seg_recordatorio,
+                   s.estado AS seg_estado, s.nota AS seg_nota, s.recordatorio AS seg_recordatorio, s.precio_cierre AS seg_precio_cierre,
                    s.updated_at AS seg_updated_at, cx.estado AS conexion_estado, cx.vence_at AS conexion_vence
             FROM desbloqueos d
             LEFT JOIN conexiones cx ON cx.desbloqueo_id = d.id

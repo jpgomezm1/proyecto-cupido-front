@@ -23,3 +23,25 @@ def test_errores():
 def test_sin_registro_es_por_contactar():
     assert salida(None)["estado"] == "por_contactar"
     assert salida({"seg_estado": None})["estado"] == "por_contactar"
+
+
+# Precio de cierre (migración 075)
+def test_precio_cierre_valido():
+    from src.services.seguimiento_service import validar
+    assert validar(precio_cierre=650000000) == {"precio_cierre": 650000000}
+    assert validar(precio_cierre="650.000.000") == {"precio_cierre": 650000000}
+    assert validar(precio_cierre=None) == {"precio_cierre": None}
+    assert validar(estado="cerrado", precio_cierre="") == {"estado": "cerrado", "precio_cierre": None}
+
+
+def test_precio_cierre_invalido():
+    from src.services.seguimiento_service import validar
+    assert "error" in validar(precio_cierre="abc")
+    assert "error" in validar(precio_cierre=650)            # en millones, no en pesos
+    assert "error" in validar(precio_cierre=10**12)
+
+
+def test_salida_trae_precio_cierre():
+    from src.services.seguimiento_service import salida
+    assert salida(None)["precio_cierre"] is None
+    assert salida({"seg_estado": "cerrado", "seg_precio_cierre": 700000000})["precio_cierre"] == 700000000
