@@ -508,3 +508,36 @@ def quitar_telefono_anterior(solicitud_id: int):
         return jsonify({'success': True, 'data': None})
     except tel.TelefonoError as e:
         return jsonify({'success': False, 'error': str(e)}), 400
+
+
+# ---------------------------------------------------------------------------
+# Lista negra de colegas (migración 074, colegas_service)
+# ---------------------------------------------------------------------------
+
+@chat_auth_bp.route('/colegas-bloqueados', methods=['GET'])
+@require_chat_auth
+def colegas_bloqueados():
+    from src.services import colegas_service as col
+    return jsonify({'success': True, 'data': col.listar(request.chat_user['id'])})
+
+
+@chat_auth_bp.route('/colegas-bloqueados', methods=['POST'])
+@require_chat_auth
+def bloquear_colega():
+    from src.services import colegas_service as col
+    try:
+        desbloqueo_id = int((request.get_json(silent=True) or {}).get('desbloqueo_id') or 0)
+        return jsonify({'success': True, 'data': col.bloquear(request.chat_user['id'], desbloqueo_id)})
+    except (col.ColegaError, ValueError) as e:
+        return jsonify({'success': False, 'error': str(e) if isinstance(e, col.ColegaError) else 'Falta el contacto.'}), 400
+
+
+@chat_auth_bp.route('/colegas-bloqueados/<int:bloqueo_id>', methods=['DELETE'])
+@require_chat_auth
+def desbloquear_colega(bloqueo_id: int):
+    from src.services import colegas_service as col
+    try:
+        col.quitar(request.chat_user['id'], bloqueo_id)
+        return jsonify({'success': True, 'data': None})
+    except col.ColegaError as e:
+        return jsonify({'success': False, 'error': str(e)}), 400

@@ -147,7 +147,10 @@ def _buscar_inmuebles(cur, e: Dict[str, Any]) -> List[Dict[str, Any]]:
     """, (e["cliente_id"],))}
     ub = busqueda._ubicaciones(ped)
     out = []
-    for p in busqueda._candidatos(ped, None):
+    from src.services import colegas_service
+    with colegas_service.como(e.get("user_id")):   # sin los inmuebles de su lista negra
+        candidatos = busqueda._candidatos(ped, None)
+    for p in candidatos:
         r = busqueda._puntuar(p, ped, ub)
         if r and r["score"] >= UMBRAL_INMUEBLE and r["id"] not in descartados:
             out.append({"tipo": "propiedad", "id": r["id"], "score": r["score"], "razones": list(r.get("cumple") or [])[:6]})

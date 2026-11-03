@@ -661,6 +661,11 @@ def buscar_compradores(cur, ficha: Dict[str, Any], user_id: Optional[int] = None
         condiciones.append("(NULLIF(p.criterios->>'presupuesto_max','') IS NULL "
                            "OR (p.criterios->>'presupuesto_max')::numeric >= %s)")
         params.append(int(precio / 1.3))
+    from src.services import colegas_service   # lista negra: sin los pedidos de esos colegas
+    cond_neg, params_neg = colegas_service.filtro_sql(("p.agente_telefono",), user_id)
+    if cond_neg:
+        condiciones.append(cond_neg)
+        params.extend(params_neg)
     filas = fetch_all(cur, f"""
         SELECT p.id, p.texto_pedido, p.presupuesto_estimado, p.fecha_captura, p.criterios,
                {_SQL_DESBLOQUEABLE} AS desbloqueable

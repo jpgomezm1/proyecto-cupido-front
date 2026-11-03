@@ -175,6 +175,16 @@ def get_properties():
             # R21: en venta, lo de menos de $30 M son arriendos mal marcados o precios en dólares.
             where_clause += " AND p.precio >= 30000000"
         params = []
+        # Lista negra del agente (colegas_service): sin los inmuebles de esos colegas.
+        if not owner_phone and not es_admin():
+            u = usuario_chat()
+            if u:
+                from src.services import colegas_service
+                cond_neg, params_neg = colegas_service.filtro_sql(
+                    ("p.agente_captador_telefono", "p.telefono"), u.get('id'))
+                if cond_neg:
+                    where_clause += " AND " + cond_neg
+                    params.extend(params_neg)
 
         # Filtro por dueño (Mis Propiedades en chat). Match por los ultimos 10 digitos
         # del telefono para tolerar formatos distintos en DB:

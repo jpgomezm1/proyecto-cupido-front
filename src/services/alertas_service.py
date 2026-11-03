@@ -151,7 +151,9 @@ def _puntuar(cliente: Dict[str, Any], ids: List[int]) -> List[Dict[str, Any]]:
     ped = dict(cliente["perfil"] or {})
     if not busqueda.chips(ped) or not ids:
         return []
-    cands = busqueda._candidatos(ped, None, ids=ids)
+    from src.services import colegas_service
+    with colegas_service.como(cliente.get("user_id")):   # sin los inmuebles de su lista negra
+        cands = busqueda._candidatos(ped, None, ids=ids)
     if not cands:
         return []
     ub = busqueda._ubicaciones(ped)

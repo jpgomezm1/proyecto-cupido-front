@@ -427,6 +427,13 @@ def _candidatos(ped: Dict[str, Any], vector: Optional[List[float]],
         cond.append("(COALESCE(p.area_construida, f.area_m2) IS NULL OR COALESCE(p.area_construida, f.area_m2) >= %s)")
         params.append(ped["area_min"] * 0.85)
 
+    # Lista negra del agente que busca (colegas_service): sin sus inmuebles.
+    from src.services import colegas_service
+    cond_neg, params_neg = colegas_service.filtro_sql(("p.agente_captador_telefono", "p.telefono"))
+    if cond_neg:
+        cond.append(cond_neg)
+        params.extend(params_neg)
+
     sim = "NULL::float"
     if vector:
         sim = "1 - (e.embedding <=> %s::vector)"
