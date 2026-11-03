@@ -90,3 +90,27 @@ def propietarios():
 @require_chat_auth
 def mi_valorador():
     return _manejar(lambda: svc.mi_valorador(request.chat_user['id']), 'mi_valorador')
+
+
+# ---------------------------------------------------------------------------
+# Catálogo del agente para sus clientes (catalogo_service): público por slug
+# ---------------------------------------------------------------------------
+
+@valorador_bp.route('/catalogo/<slug>', methods=['GET'])
+def catalogo(slug):
+    from src.services import catalogo_service as cat
+    try:
+        return jsonify({"success": True, "data": cat.listar(slug, request.args.to_dict())})
+    except cat.CatalogoError as e:
+        return jsonify({"success": False, "error": str(e)}), 404
+    except Exception as e:  # noqa: BLE001
+        print(f"❌ Error en catalogo: {e}")
+        traceback.print_exc()
+        return jsonify({"success": False, "error": "Error en el servidor"}), 500
+
+
+@valorador_bp.route('/chat/mi-catalogo', methods=['GET'])
+@require_chat_auth
+def mi_catalogo():
+    from src.services import catalogo_service as cat
+    return jsonify({"success": True, "data": cat.mi_catalogo(request.chat_user['id'])})
