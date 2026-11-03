@@ -8,14 +8,16 @@ La búsqueda no se afectó porque usa la ficha, pero las tarjetas, Mis inmuebles
 Qué hace (solo filas activas, solo campos vacíos):
 1. Copia de `propiedades_ficha` las alcobas y el tipo.
 2. Con --wasi, las que siguen sin alcobas y son de vivienda las vuelve a leer en Wasi (1 s entre páginas).
-Apaga `trigger_actualizar_fecha` DENTRO de la misma transacción, para que `fecha_actualizacion`
-(frescura del aviso) no cambie: si algo falla, el ALTER también se deshace.
+No cambia `fecha_actualizacion` (frescura del aviso): usa `SET LOCAL fynder.sin_fecha` (migración 072)
+y hace commit por lotes cortos, así nunca bloquea la tabla (el ALTER TABLE ... DISABLE TRIGGER de la
+primera versión la bloqueó 17 min el 3-nov-2026). Se puede cortar y volver a correr: solo toca lo vacío.
 
     python scripts/completar_alcobas_wasi.py                    # muestra cuántas completaría (no escribe)
     python scripts/completar_alcobas_wasi.py --aplicar          # completa desde la ficha
     python scripts/completar_alcobas_wasi.py --aplicar --wasi   # y lo que falte, leyendo Wasi
 Usa el venv/ (necesita bs4).
 """
+import json
 import sys
 import time
 
@@ -56,14 +58,28 @@ with get_db() as db:
         print("\nNo se escribió nada. Corre con --aplicar.")
         sys.exit(0)
 
-    cur.execute("ALTER TABLE propiedades DISABLE TRIGGER trigger_actualizar_fecha")
-    cur.execute(f"""UPDATE propiedades p SET habitaciones = f.habitaciones FROM propiedades_ficha f
-                   WHERE f.propiedad_id = p.id AND {FILTRO} AND p.habitaciones IS NULL AND f.habitaciones IS NOT NULL""")
-    hab = cur.rowcount
-    cur.execute(f"""UPDATE propiedades p SET tipo_propiedad = (%s::jsonb ->> f.tipo) FROM propiedades_ficha f
-                   WHERE f.propiedad_id = p.id AND {FILTRO} AND p.tipo_propiedad IS NULL AND f.tipo = ANY(%s)""",
-                (__import__("json").dumps(TIPOS), list(TIPOS)))
-    tipo = cur.rowcount
+    sin_fecha = lambda: cur.execute("SET LOCAL fynder.sin_fecha = '1'")  # noqa: E731  (migración 072)
+    if "fynder.sin_fecha" not in (scalar(cur, "SELECT prosrc FROM pg_proc WHERE proname = 'actualizar_fecha_actualizacion'") or ""):
+        sys.exit("Falta aplicar db/migrations/072_fecha_actualizacion_opcional.sql.")
+
+    # Lotes cortos con commit: solo bloquea las filas de cada lote, nunca la tabla.
+    ids = [r["id"] for r in fetch_all(cur, f"""SELECT p.id FROM propiedades p JOIN propiedades_ficha f ON f.propiedad_id = p.id
+                                              WHERE {FILTRO} AND ((p.habitaciones IS NULL AND f.habitaciones IS NOT NULL)
+                                                    OR (p.tipo_propiedad IS NULL AND f.tipo = ANY(%s)))""", (list(TIPOS),))]
+    hab = tipo = 0
+    for i in range(0, len(ids), 300):
+        lote = ids[i:i + 300]
+        sin_fecha()
+        cur.execute("""UPDATE propiedades p SET habitaciones = f.habitaciones FROM propiedades_ficha f
+                       WHERE f.propiedad_id = p.id AND p.id = ANY(%s) AND p.habitaciones IS NULL AND f.habitaciones IS NOT NULL""", (lote,))
+        hab += cur.rowcount
+        cur.execute("""UPDATE propiedades p SET tipo_propiedad = (%s::jsonb ->> f.tipo) FROM propiedades_ficha f
+                       WHERE f.propiedad_id = p.id AND p.id = ANY(%s) AND p.tipo_propiedad IS NULL AND f.tipo = ANY(%s)""",
+                    (json.dumps(TIPOS), lote, list(TIPOS)))
+        tipo += cur.rowcount
+        db.conn.commit()
+        print(f"  ficha: {min(i + 300, len(ids))}/{len(ids)}", flush=True)
+    print(f"Desde la ficha: {hab} con alcobas y {tipo} con tipo.", flush=True)
 
     leidas = 0
     if leer_wasi:
@@ -78,15 +94,15 @@ with get_db() as db:
                 campos = {}
             alcobas = _entero(campos.get("habitaciones"))
             if alcobas is not None:
+                sin_fecha()
                 cur.execute("""UPDATE propiedades SET habitaciones = %s,
-                                   tipo_propiedad = COALESCE(tipo_propiedad, %s) WHERE id = %s""",
+                                   tipo_propiedad = COALESCE(tipo_propiedad, %s) WHERE id = %s AND habitaciones IS NULL""",
                             (alcobas, campos.get("tipo_propiedad"), p["id"]))
+                db.conn.commit()
                 leidas += 1
-            if i % 50 == 0:
-                print(f"  {i}/{len(pendientes)} leídas en Wasi, {leidas} con alcobas")
+            if i % 25 == 0:
+                print(f"  Wasi: {i}/{len(pendientes)} leídas, {leidas} con alcobas", flush=True)
             time.sleep(1)
 
-    cur.execute("ALTER TABLE propiedades ENABLE TRIGGER trigger_actualizar_fecha")
-    db.conn.commit()
     print(f"\nListo: {hab} con alcobas y {tipo} con tipo desde la ficha"
           + (f"; {leidas} de {len(pendientes)} leídas en Wasi." if leer_wasi else "."))

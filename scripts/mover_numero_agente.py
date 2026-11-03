@@ -7,7 +7,7 @@ Qué mueve (solo lo que tiene uno de los números viejos):
 - propiedades.telefono: el contacto que recibe quien abre el inmueble con una llave (si no, un número muerto).
 - pedidos.agente_telefono: sus pedidos de compradores.
 Exige que el número nuevo esté VERIFICADO en una cuenta (el control del inventario va por ahí).
-Apaga trigger_actualizar_fecha dentro de la transacción: la frescura de los avisos no cambia.
+No cambia la frescura de los avisos (SET LOCAL fynder.sin_fecha, migración 072).
 
     python scripts/mover_numero_agente.py --de 3052216166 --de 3332779232 --a 3332779323            # muestra qué movería
     python scripts/mover_numero_agente.py --de 3052216166 --de 3332779232 --a 3332779323 --aplicar
@@ -56,13 +56,12 @@ with get_db() as db:
         print("\nNo se escribió nada. Corre con --aplicar.")
         sys.exit(0)
 
-    cur.execute("ALTER TABLE propiedades DISABLE TRIGGER trigger_actualizar_fecha")
+    cur.execute("SET LOCAL fynder.sin_fecha = '1'")  # migración 072: no toca la frescura ni bloquea la tabla
     cur.execute(f"UPDATE propiedades SET agente_captador_telefono = %s WHERE {D10.format(c='agente_captador_telefono')} = ANY(%s)",
                 (nuevo_e164, viejos))
     duenos = cur.rowcount
     cur.execute(f"UPDATE propiedades SET telefono = %s WHERE {D10.format(c='telefono')} = ANY(%s)", (nuevo_e164, viejos))
     contactos = cur.rowcount
-    cur.execute("ALTER TABLE propiedades ENABLE TRIGGER trigger_actualizar_fecha")
     cur.execute(f"UPDATE pedidos SET agente_telefono = %s WHERE {D10.format(c='agente_telefono')} = ANY(%s)", (nuevo_e164, viejos))
     pedidos = cur.rowcount
     db.conn.commit()
