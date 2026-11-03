@@ -252,11 +252,17 @@ def _dueno_de(cur, tipo: str, ref_id: int) -> Optional[Dict[str, Any]]:
     """, (ref_id,))
 
 
+def _razon(r: str) -> str:
+    """«en Alquiler Santa María…» (razones guardadas antes de limpiar el barrio) → «en Santa María…»."""
+    from src.services.busqueda import _nombre_lugar
+    return "en " + _nombre_lugar(r[3:]) if isinstance(r, str) and r.startswith("en ") else r
+
+
 def _match_salida(cur, m: Dict[str, Any], user_id: int) -> Dict[str, Any]:
     from src.services.clientes_service import propiedades_mini
     from src.services.redact import redact_phones
     out = {"id": m["id"], "tipo": m["contraparte_tipo"], "ref_id": m["contraparte_id"], "score": round(m["score"]),
-           "razones": list(m["razones"] or []), "estado": m["estado"], "created_at": m["created_at"].isoformat(),
+           "razones": [_razon(r) for r in (m["razones"] or [])], "estado": m["estado"], "created_at": m["created_at"].isoformat(),
            "opinion": m.get("opinion"), "motivos": list(m.get("motivos") or [])}
     if m["contraparte_tipo"] == "propiedad":
         out["propiedad"] = propiedades_mini([m["contraparte_id"]]).get(m["contraparte_id"])

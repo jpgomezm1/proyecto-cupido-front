@@ -66,6 +66,11 @@ def slug(propiedad_id: int, titulo: Optional[str]) -> str:
     return f"{propiedad_id}-{t}" if t else str(propiedad_id)
 
 
+def _nombre_lugar(nombre):
+    from src.services.busqueda import _nombre_lugar as limpiar
+    return limpiar(nombre)
+
+
 def propiedades_mini(ids: List[int]) -> Dict[int, Dict[str, Any]]:
     """Resumen de inmuebles para tarjetas (sin contactos ni link de origen)."""
     if not ids:
@@ -87,7 +92,7 @@ def propiedades_mini(ids: List[int]) -> Dict[int, Dict[str, Any]]:
         out[f["id"]] = {
             "id": f["id"], "slug": slug(f["id"], f["titulo"]), "titulo": f["titulo"],
             "precio": int(f["precio"]) if f["precio"] else None, "precio_texto": f["precio_texto"],
-            "tipo_propiedad": f["tipo_propiedad"], "ciudad": f["ciudad"], "zona": f["zona"],
+            "tipo_propiedad": f["tipo_propiedad"], "ciudad": f["ciudad"], "zona": _nombre_lugar(f["zona"]),
             "habitaciones": f["habitaciones"], "banos": f["banos"],
             "area_construida": float(f["area_construida"]) if f["area_construida"] else None,
             "imagen_principal": f["imagen_principal"], "activa": bool(f["activa"]),
