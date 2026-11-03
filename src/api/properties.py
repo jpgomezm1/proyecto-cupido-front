@@ -608,9 +608,17 @@ def get_property_by_slug(slug: str):
         prop_dict['shareable_slug'] = f"{prop_id}-{title_slug}" if title_slug else prop_id
 
         _con_cambios_precio([prop_dict])
+        salida = _salida([prop_dict])[0]
+        # El mismo inmueble publicado por otros agentes (duplicados_service): solo para agentes con
+        # sesión, nunca en la página que ve el cliente. Sin contacto: id, precio y título.
+        if usuario_chat() and prop_dict.get('id'):
+            from src.services.duplicados_service import otras_publicaciones
+            salida['otras_publicaciones'] = [
+                {'id': o['id'], 'precio': o['precio'], 'titulo': o['titulo']}
+                for o in otras_publicaciones(int(prop_dict['id']))]
         return jsonify({
             'success': True,
-            'data': _salida([prop_dict])[0]
+            'data': salida
         }), 200
 
     except Exception as e:

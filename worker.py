@@ -126,6 +126,23 @@ if __name__ == '__main__':
         sched_emb.start()
         print("[WORKER] Embeddings pendientes programados (:00 y :30)")
 
+    # El mismo inmueble de varios agentes (migración 076): huella de las portadas nuevas y grupos.
+    # Sin IA: descarga la portada y calcula un dHash. ~400 por turno.
+    if os.getenv('DUPLICADOS_ENABLED', 'true').lower() == 'true':
+        from apscheduler.schedulers.background import BackgroundScheduler
+        from src.services import duplicados_service
+
+        def _duplicados():
+            try:
+                print(f"[DUPLICADOS] {duplicados_service.trabajar()}")
+            except Exception as e:  # noqa: BLE001 — nunca tumbar el worker
+                _reportar("DUPLICADOS", e)
+
+        sched_dup = BackgroundScheduler()
+        sched_dup.add_job(_duplicados, **turno(), id='duplicados', max_instances=1, coalesce=True)
+        sched_dup.start()
+        print("[WORKER] Duplicados entre agentes programados (:00 y :30)")
+
     # Alarma si deja de entrar inventario de los grupos (ago–oct 2026 estuvo caída 9 semanas sin aviso).
     if os.getenv('CAPTURA_ALERTA_ENABLED', 'true').lower() == 'true':
         from apscheduler.schedulers.background import BackgroundScheduler

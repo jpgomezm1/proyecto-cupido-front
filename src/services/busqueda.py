@@ -787,7 +787,7 @@ def buscar(texto: str, previo: Optional[Dict[str, Any]] = None, limite: int = 10
             continue
         vistos.add(huella)
         unicos.append(r)
-    puntuados = unicos
+    puntuados = _uno_por_inmueble(unicos)
     if reordenar == "ia":
         puntuados = reordenar_ia(texto, puntuados)
     elif reordenar == "jev":
@@ -802,6 +802,29 @@ def buscar(texto: str, previo: Optional[Dict[str, Any]] = None, limite: int = 10
         r.pop("_p", None)
     return {"pedido": ped, "resultados": resultados, "total": len(puntuados),
             "tipo": "v3" + (f"+{reordenar}" if reordenar else ""), "ms": round((time.time() - t0) * 1000)}
+
+
+def _uno_por_inmueble(puntuados: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """El mismo inmueble publicado por varios agentes (duplicados_service, misma portada) sale una
+    vez: la publicación mejor puntuada, con `otras_publicaciones` = {n, desde} para que el agente
+    sepa que hay más copias y desde qué precio. Si falla, deja la lista como estaba."""
+    try:
+        from src.services.duplicados_service import grupos_de
+        grupos = grupos_de(r["id"] for r in puntuados)
+    except Exception:  # noqa: BLE001
+        return puntuados
+    if not grupos:
+        return puntuados
+    vistos, out = set(), []
+    for r in puntuados:
+        g = grupos.get(r["id"])
+        if g:
+            if g["grupo"] in vistos:
+                continue
+            vistos.add(g["grupo"])
+            r["otras_publicaciones"] = {"n": g["n"] - 1, "desde": g["precio_min"]}
+        out.append(r)
+    return out
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -953,7 +976,8 @@ def buscar_compat(texto: str, previo: Optional[Dict[str, Any]] = None, limite: i
         f["verificada_hace_dias"] = frescura(fecha)["verificada_hace_dias"]
         resultados.append({**f, "match_score": x.get("score_final", x["score"]),
                            "match_reasons": x.get("cumple") or [], "no_cumple": x.get("no_cumple") or [],
-                           "requisitos": x.get("requisitos") or []})
+                           "requisitos": x.get("requisitos") or [],
+                           "otras_publicaciones": x.get("otras_publicaciones")})
     scores = [x["match_score"] for x in resultados]
     return {
         "success": True, "results": resultados, "total_found": len(resultados), "total_candidatos": r["total"],

@@ -541,3 +541,48 @@ def desbloquear_colega(bloqueo_id: int):
         return jsonify({'success': True, 'data': None})
     except col.ColegaError as e:
         return jsonify({'success': False, 'error': str(e)}), 400
+
+
+# ---------------------------------------------------------------------------
+# El mismo inmueble más barato en otro agente (duplicados_service, migración 076)
+# ---------------------------------------------------------------------------
+
+def _tel10_verificado(user) -> str:
+    if not user or not user.get('telefono_verificado'):
+        return ''
+    return ''.join(ch for ch in (user.get('telefono') or '') if ch.isdigit())[-10:]
+
+
+@chat_auth_bp.route('/precios-otros-agentes', methods=['GET'])
+@require_chat_auth
+def precios_otros_agentes():
+    """Inmuebles del agente que otro agente publica más barato."""
+    from src.services.duplicados_service import alertas_de_precio
+    return jsonify({'success': True, 'data': alertas_de_precio(_tel10_verificado(request.chat_user))})
+
+
+@chat_auth_bp.route('/precios-otros-agentes/<int:propiedad_id>/avisar', methods=['POST'])
+@require_chat_auth
+def avisar_precio_no_autorizado(propiedad_id: int):
+    """«Ese precio no lo autorizó el dueño»: le llega al equipo en Admin › Soporte."""
+    from src.services.duplicados_service import alertas_de_precio
+    from src.services.db import get_db
+    user = request.chat_user
+    alerta = next((a for a in alertas_de_precio(_tel10_verificado(user)) if a['id'] == propiedad_id), None)
+    if not alerta:
+        return jsonify({'success': False, 'error': 'Ese inmueble ya no tiene otra publicación más barata.'}), 400
+    with get_db() as db:
+        db.cursor.execute("""SELECT 1 FROM soporte_solicitudes WHERE user_id = %s AND categoria = 'precio_no_autorizado'
+                                  AND asunto LIKE %s AND created_at > NOW() - INTERVAL '7 days'""",
+                               (user['id'], f"%#{propiedad_id} %"))
+        if db.cursor.fetchone():
+            return jsonify({'success': True, 'data': {'ya_avisado': True}})
+        db.cursor.execute("""INSERT INTO soporte_solicitudes (user_id, categoria, asunto, mensaje, estado)
+                             VALUES (%s, 'precio_no_autorizado', %s, %s, 'abierta')""", (
+            user['id'],
+            f"Precio no autorizado: inmueble #{propiedad_id} (otro agente: #{alerta['otro_id']})",
+            f"El agente publica el inmueble #{propiedad_id} en ${alerta['mi_precio']:,} y dice que el precio de la "
+            f"publicación #{alerta['otro_id']} (${alerta['otro_precio']:,}) no lo autorizó el dueño.".replace(',', '.'),
+        ))
+        db.conn.commit()
+    return jsonify({'success': True, 'data': {'ya_avisado': False}})
