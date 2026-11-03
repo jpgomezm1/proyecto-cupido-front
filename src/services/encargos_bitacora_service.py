@@ -433,7 +433,11 @@ def bitacora(user_id: int, encargo_id: int, limite: int = 80) -> List[Dict[str, 
             ORDER BY score DESC LIMIT 10
         """, (encargo_id, ids or [0]))]
         todos = ids + sueltas
-        matches = {m["id"]: m for m in fetch_all(cur, "SELECT * FROM encargo_matches WHERE id = ANY(%s)", (todos,))} if todos else {}
+        # Las que el sistema descartó sin opinión del agente (p. ej. al corregir la regla de zona) no se muestran;
+        # las que el agente marcó «no le gustó» sí, con su opinión.
+        matches = {m["id"]: m for m in fetch_all(cur, """
+            SELECT * FROM encargo_matches WHERE id = ANY(%s) AND NOT (estado = 'descartado' AND opinion IS NULL)
+        """, (todos,))} if todos else {}
         salida_m = {i: _match_salida(cur, m, user_id) for i, m in matches.items()}
     out = []
     if sueltas:
@@ -445,6 +449,8 @@ def bitacora(user_id: int, encargo_id: int, limite: int = 80) -> List[Dict[str, 
         d = dict(f["datos"] or {})
         if d.get("match_ids"):
             d["opciones"] = [salida_m[int(i)] for i in d["match_ids"] if int(i) in salida_m]
+            if f["tipo"] == "novedad" and not d["opciones"]:
+                continue
         out.append({"id": f["id"], "autor": f["autor"], "tipo": f["tipo"], "texto": f["texto"], "datos": d,
                     "respondida": f["respondida"], "created_at": f["created_at"].isoformat()})
     return out
