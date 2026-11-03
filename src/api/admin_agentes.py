@@ -74,3 +74,35 @@ def llaves(user_id: int):
 @admin_agentes_bp.route('/<int:user_id>/clave', methods=['POST'])
 def clave(user_id: int):
     return _op(lambda: svc.nueva_clave(user_id), 'clave')
+
+
+# Números anteriores de los agentes (telefonos_service, migración 073)
+
+def _op_tel(fn, contexto: str):
+    from src.services.telefonos_service import TelefonoError
+    try:
+        return jsonify({"success": True, "data": fn()})
+    except TelefonoError as e:
+        return jsonify({"success": False, "error": str(e)}), 400
+    except Exception as e:  # noqa: BLE001
+        print(f"❌ Error en admin_agentes/{contexto}: {e}")
+        traceback.print_exc()
+        return jsonify({"success": False, "error": "Error en el servidor"}), 500
+
+
+@admin_agentes_bp.route('/numeros', methods=['GET'])
+def numeros():
+    from src.services import telefonos_service as tel
+    return _op_tel(lambda: tel.listar(request.args.get('estado', 'pendiente')), 'numeros')
+
+
+@admin_agentes_bp.route('/numeros/<int:solicitud_id>/aprobar', methods=['POST'])
+def aprobar_numero(solicitud_id: int):
+    from src.services import telefonos_service as tel
+    return _op_tel(lambda: tel.aprobar(solicitud_id, _admin()), 'aprobar_numero')
+
+
+@admin_agentes_bp.route('/numeros/<int:solicitud_id>/rechazar', methods=['POST'])
+def rechazar_numero(solicitud_id: int):
+    from src.services import telefonos_service as tel
+    return _op_tel(lambda: tel.rechazar(solicitud_id, _admin()), 'rechazar_numero')

@@ -21,6 +21,16 @@ class CupidoManager:
     Clase principal para manejar la lógica del Proyecto Cupido
     """
 
+    @staticmethod
+    def _numeros_activos(propiedad_data):
+        """Si el captador o el contacto es un número anterior aprobado de un agente (migración 073),
+        lo cambia por su número activo: el inventario no vuelve a quedar en una línea muerta."""
+        from src.services.telefonos_service import numero_activo
+        for campo in ('agente_captador_telefono', 'telefono', 'contacto_responsable'):
+            activo = numero_activo(propiedad_data.get(campo))
+            if activo:
+                propiedad_data[campo] = activo
+
     def __init__(self):
         """Inicializa el manager"""
         self.db = None
@@ -351,6 +361,7 @@ class CupidoManager:
             propiedad_data['origen'] = 'Wasi_Captado'
             propiedad_data['grupo_origen'] = grupo_id or self.grupo_cupido_id
             propiedad_data['contacto_responsable'] = agente_telefono
+            self._numeros_activos(propiedad_data)
 
             print(f"   [OK] Telefono del agente captador guardado: {agente_telefono}")
             print(f"   [OK] Origen: Wasi_Captado | Grupo: {grupo_id or self.grupo_cupido_id}")
@@ -499,6 +510,7 @@ class CupidoManager:
             propiedad_data['origen'] = 'Tu360_Captado'
             propiedad_data['grupo_origen'] = grupo_id or self.grupo_cupido_id
             propiedad_data['contacto_responsable'] = agente_telefono
+            self._numeros_activos(propiedad_data)
 
             print(f"   [OK] Telefono del agente captador guardado: {agente_telefono}")
             print(f"   [OK] Origen: Tu360_Captado | Grupo: {grupo_id or self.grupo_cupido_id}")
@@ -645,6 +657,7 @@ class CupidoManager:
             # 2. Agregar metadatos de captación
             propiedad_data['origen'] = 'Lobbie_Captado'
             propiedad_data['agente_captador_telefono'] = agente_telefono
+            self._numeros_activos(propiedad_data)
             propiedad_data['grupo_captacion_id'] = grupo_id or self.grupo_cupido_id
             propiedad_data['fuente'] = 'Lobbie'
 

@@ -475,3 +475,36 @@ def log_chat_usage(user_id: int, accion: str, detalles: dict = None):
             db.conn.commit()
     except Exception as e:
         print(f"Error registrando uso: {e}")
+
+
+# ---------------------------------------------------------------------------
+# Números anteriores (migración 073): el agente los declara, el admin los aprueba
+# ---------------------------------------------------------------------------
+
+@chat_auth_bp.route('/telefonos-anteriores', methods=['GET'])
+@require_chat_auth
+def telefonos_anteriores():
+    from src.services import telefonos_service as tel
+    return jsonify({'success': True, 'data': tel.mis_numeros(request.chat_user['id'])})
+
+
+@chat_auth_bp.route('/telefonos-anteriores', methods=['POST'])
+@require_chat_auth
+def agregar_telefono_anterior():
+    from src.services import telefonos_service as tel
+    try:
+        fila = tel.solicitar(request.chat_user['id'], (request.get_json(silent=True) or {}).get('telefono', ''))
+        return jsonify({'success': True, 'data': fila})
+    except tel.TelefonoError as e:
+        return jsonify({'success': False, 'error': str(e)}), 400
+
+
+@chat_auth_bp.route('/telefonos-anteriores/<int:solicitud_id>', methods=['DELETE'])
+@require_chat_auth
+def quitar_telefono_anterior(solicitud_id: int):
+    from src.services import telefonos_service as tel
+    try:
+        tel.quitar(request.chat_user['id'], solicitud_id)
+        return jsonify({'success': True, 'data': None})
+    except tel.TelefonoError as e:
+        return jsonify({'success': False, 'error': str(e)}), 400
