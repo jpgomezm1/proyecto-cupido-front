@@ -298,6 +298,10 @@ def _titulo(l: Dict[str, Any]) -> str:
         return "Compartiste un pedido con la red" + (" desde tu IA" if l["con_ia"] else "")
     if l["codigo"] == "conecta":
         return "Una presentación de Findy Conecta aceptada"
+    if l["codigo"] == "referido":
+        return "Un colega que invitaste se unió a Fynder"
+    if l["codigo"] == "invitado":
+        return "Te uniste a Fynder por invitación de un colega"
     return MISIONES.get(l["codigo"], {}).get("titulo", l["codigo"])
 
 

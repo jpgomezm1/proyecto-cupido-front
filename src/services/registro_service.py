@@ -71,7 +71,8 @@ def _telefono_en_otra_cuenta(cur, telefono: str, user_id: Optional[int]) -> bool
 # ---------------------------------------------------------------------------
 
 def registrar(nombre: str, email: str, clave: str, telefono: str, acepta_terminos: bool,
-              desde: Optional[str] = None, codigo_acceso: Optional[str] = None) -> Dict[str, Any]:
+              desde: Optional[str] = None, codigo_acceso: Optional[str] = None,
+              ref: Optional[str] = None) -> Dict[str, Any]:
     nombre = " ".join((nombre or "").split())
     email = (email or "").strip().lower()
     if len(nombre) < 3:
@@ -104,6 +105,11 @@ def registrar(nombre: str, email: str, clave: str, telefono: str, acepta_termino
             RETURNING id
         """, (email, nombre, clave, tel, suscripcion_service.TERMINOS_VERSION))
         user_id = cur.fetchone()["id"]
+        # Referidos (migración 077): quién lo invitó. El premio se da al verificar el celular.
+        from src.services.referidos_service import quien_invita
+        invita = quien_invita(cur, ref)
+        if invita and invita != user_id:
+            cur.execute("UPDATE chat_users SET referido_por = %s WHERE id = %s", (invita, user_id))
         db.conn.commit()
     print(f"🆕 Registro web: usuario {user_id}")
     from src.services import eventos_uso_service as eventos
@@ -205,6 +211,11 @@ def verificar_codigo(user_id: int, codigo: str) -> Dict[str, Any]:
         db.conn.commit()
     estado = suscripcion_service.estado(user_id)
     print(f"✅ Celular verificado: usuario {user_id}")
+    try:  # referidos: el premio de quien lo invitó y el suyo (nunca bloquea la verificación)
+        from src.services.referidos_service import premiar
+        premiar(user_id)
+    except Exception as e:  # noqa: BLE001
+        print(f"⚠️ Referidos al verificar {user_id}: {e}")
     from src.services import eventos_uso_service as eventos
     eventos.registrar_uno(user_id, "celular_verificado")
     return {"ok": True, "telefono": fila["telefono"], "disponibles": estado.get("disponibles", 0)}

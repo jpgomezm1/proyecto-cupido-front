@@ -43,6 +43,7 @@ COMO_GANAR: List[Dict[str, Any]] = [
     {"accion": "Una presentación de Findy Conecta aceptada", "ia": 25, "web": 25},
     {"accion": "Conectar tu IA (una vez)", "ia": 300, "web": None},
     {"accion": "Primera consulta desde tu IA (una vez)", "ia": 100, "web": None},
+    {"accion": "Invitar a un colega que verifique su celular", "ia": 200, "web": 200},
 ]
 
 

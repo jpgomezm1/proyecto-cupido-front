@@ -114,3 +114,11 @@ def catalogo(slug):
 def mi_catalogo():
     from src.services import catalogo_service as cat
     return jsonify({"success": True, "data": cat.mi_catalogo(request.chat_user['id'])})
+
+
+@valorador_bp.route('/chat/mi-invitacion', methods=['GET'])
+@require_chat_auth
+def mi_invitacion():
+    """Link para invitar colegas y cómo le ha ido (referidos_service, migración 077)."""
+    from src.services import referidos_service
+    return jsonify({"success": True, "data": referidos_service.mi_invitacion(request.chat_user['id'])})

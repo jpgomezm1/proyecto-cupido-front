@@ -961,6 +961,12 @@ def verificar_telefono(user_id: int, verificado: bool = True) -> Dict[str, Any]:
         if verificado:
             asegurar_prueba(cur, _usuario(cur, user_id))
         db.conn.commit()
+    if verificado:
+        try:  # referidos: verificado por el admin también cuenta (nunca bloquea)
+            from src.services.referidos_service import premiar
+            premiar(user_id)
+        except Exception as e:  # noqa: BLE001
+            print(f"⚠️ Referidos al verificar {user_id}: {e}")
     return {"ok": True, "telefono_verificado": verificado}
 
 

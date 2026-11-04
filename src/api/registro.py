@@ -41,7 +41,7 @@ def registro():
     try:
         res = svc.registrar(d.get('nombre'), d.get('email'), d.get('clave'), d.get('telefono'),
                             bool(d.get('acepta_terminos')), desde=d.get('desde'),
-                            codigo_acceso=d.get('codigo_acceso'))
+                            codigo_acceso=d.get('codigo_acceso'), ref=d.get('ref'))
         return jsonify({"success": True, "data": res}), 201
     except svc.RegistroError as e:
         return _error(e)
