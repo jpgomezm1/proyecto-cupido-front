@@ -1,8 +1,11 @@
 """
-Mejorar fotos de un inmueble con IA (OpenAI, modelo de imágenes configurable).
+Mejorar fotos de un inmueble («Fotos con IA» en planes y Fyns).
 
-La edición corrige luz, color, nitidez y verticales, sin inventar ni quitar nada
-del inmueble: un comprador que va a la visita tiene que encontrar lo mismo que vio.
+3-nov-2026: ya no se usa IA generativa. gpt-image redibujaba la foto entera y a veces inventaba
+columnas, muebles o acabados (feedback de la beta: «el inmueble ya parece de mentiras»). Ahora es un
+retoque sobre los mismos píxeles (`retoque_fotos.retocar`: luz, color, sombras, nitidez): no puede
+agregar ni quitar nada. Un comprador que va a la visita tiene que encontrar lo mismo que vio.
+FYNDER_FOTOS_MOTOR=ia vuelve al modelo de OpenAI (no recomendado).
 El agente ve la foto mejorada al lado de la original y decide si la reemplaza.
 
 Cupo (cada foto le cuesta a Fynder ~USD 0,10–0,13; migración 056):
@@ -29,6 +32,7 @@ from src.services.db import fetch_one, get_db, scalar
 
 # gpt-image-1 ya no existe en la API (oct-2026: «The model 'gpt-image-1' does not exist»).
 MODELO = os.getenv("FYNDER_MODELO_FOTOS", "gpt-image-2")
+MOTOR = os.getenv("FYNDER_FOTOS_MOTOR", "retoque")   # 'retoque' (sin inventar) o 'ia' (gpt-image)
 CALIDAD = os.getenv("FYNDER_FOTOS_IA_CALIDAD", "medium")
 LIMITE_DIA = int(os.getenv("FYNDER_FOTOS_IA_DIA", "40"))
 _LOCK_FOTOS = 7103
@@ -166,7 +170,7 @@ def mejorar(user_id: int, tel10: str, propiedad_id: int, url: str) -> Dict[str, 
     c = cupo(user_id)
     if c["restantes"] <= 0:
         raise _sin_cupo(c)
-    if not os.getenv("OPENAI_API_KEY") or not store.storage_disponible():
+    if (MOTOR == "ia" and not os.getenv("OPENAI_API_KEY")) or not store.storage_disponible():
         # Se revisa antes de llamar a la IA: no pagar una edición que no se podría guardar.
         raise FotoError("no_disponible", "La mejora de fotos no está disponible en este momento.", 503)
 
@@ -182,6 +186,14 @@ def mejorar(user_id: int, tel10: str, propiedad_id: int, url: str) -> Dict[str, 
 
     fid = _reservar(user_id, propiedad_id, url)["id"]
     t0 = time.time()
+    if MOTOR != "ia":
+        try:
+            from src.services.retoque_fotos import retocar
+            datos, tipo_salida = retocar(original)
+        except Exception as e:  # noqa: BLE001  (formato raro o imagen rota)
+            _fallo(fid, f"retoque: {e}")
+            raise FotoError("ia", "No pude mejorar esta foto. No se descontó de tu cupo.", 502) from e
+        return _guardar(fid, propiedad_id, url, datos, tipo_salida, user_id)
     try:
         # input_fidelity solo lo aceptaba gpt-image-1; gpt-image-2 lo rechaza (y ya conserva la foto).
         extra = {"input_fidelity": "high"} if MODELO.startswith("gpt-image-1") else {}
@@ -203,8 +215,13 @@ def mejorar(user_id: int, tel10: str, propiedad_id: int, url: str) -> Dict[str, 
     except Exception:  # noqa: BLE001
         pass
 
+    return _guardar(fid, propiedad_id, url, datos, "image/png", user_id)
+
+
+def _guardar(fid: int, propiedad_id: int, url: str, datos: bytes, tipo: str, user_id: int) -> Dict[str, Any]:
+    from src.services import storage_service as store
     try:
-        nueva = store.upload_image_bytes(datos, "image/png", prefix=f"listings/mejoradas/{propiedad_id}")
+        nueva = store.upload_image_bytes(datos, tipo, prefix=f"listings/mejoradas/{propiedad_id}")
     except Exception as e:  # noqa: BLE001
         _fallo(fid, f"storage: {e}")
         raise FotoError("no_disponible", "No pude guardar la foto mejorada. No se descontó de tu cupo.", 503) from e
