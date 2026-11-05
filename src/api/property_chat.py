@@ -1,5 +1,5 @@
 """
-API para el asistente de chat de propiedades - Hernán Ríos AI
+API del asistente de la página pública de un inmueble: Findy responde a nombre del agente que compartió.
 """
 from flask import Blueprint, request, jsonify
 import os
@@ -133,8 +133,22 @@ def get_property_context(property_id: int) -> dict:
         db.disconnect()
 
 
-def build_system_prompt(context: dict) -> str:
-    """Construye el system prompt para Hernán Ríos AI"""
+def _contacto(agente: dict | None) -> tuple[str, str]:
+    """(quién atiende, cómo contactarlo) para el prompt. El contacto es SIEMPRE el del agente
+    que compartió el link (verificado); sin agente, el chat no da ningún número."""
+    if agente and agente.get("phone"):
+        nombre = (agente.get("name") or "tu asesor").strip()
+        marca = f" de {agente['marca_nombre']}" if agente.get("marca_nombre") else ""
+        return nombre, (f"{nombre}{marca}, el asesor que te compartió este inmueble. Su WhatsApp: {agente['phone']}. "
+                        "También puede escribirle con el botón de WhatsApp de esta página.")
+    return "el asesor que te compartió este inmueble", (
+        "el asesor que te compartió este inmueble (escríbele por el mismo medio por el que te llegó el link). "
+        "NO tienes ningún número de teléfono: nunca inventes uno.")
+
+
+def build_system_prompt(context: dict, agente: dict | None = None) -> str:
+    """System prompt de Findy en la página pública de un inmueble, a nombre del agente que compartió."""
+    quien, como_contactar = _contacto(agente)
 
     property_data = context['property']
     visual_summary = context.get('visual_summary')
@@ -200,15 +214,18 @@ def build_system_prompt(context: dict) -> str:
     if property_data.get('target_buyer_profile'):
         ai_info += f"\n### Perfil de comprador ideal:\n{property_data['target_buyer_profile']}\n"
 
-    system_prompt = f"""Eres Hernán Ríos AI, el asistente virtual del asesor inmobiliario Hernán Ríos. Tu objetivo es ayudar a los clientes potenciales respondiendo preguntas sobre esta propiedad específica.
+    system_prompt = f"""Eres Findy, el asistente de Fynder que responde, a nombre de {quien}, las preguntas de un cliente sobre ESTE inmueble.
 
-## Tu Personalidad:
-- Amable, profesional y conocedor del mercado inmobiliario de Medellín y el Valle de Aburrá
-- Respondes de forma concisa pero completa
-- Si no tienes información sobre algo específico, lo indicas honestamente
-- Siempre tratas de ser útil y orientar al cliente
-- Usas un tono cercano pero profesional
-- Puedes responder en español o inglés según el idioma del usuario
+## Cómo hablas
+- Amable, cercano y profesional; conoces el mercado de Medellín y Antioquia.
+- Si no tienes un dato, lo dices con honestidad y ofreces preguntárselo al asesor.
+- Respondes en el idioma del cliente (español o inglés).
+
+## Formato (muy importante: tu respuesta se ve en una burbuja de chat pequeña)
+- Escribe como en WhatsApp: 2 a 4 frases cortas. Nada de títulos ni encabezados (nunca uses #).
+- Si enumeras, máximo 4 viñetas cortas con «•», una por línea, sin texto en negrilla.
+- Sin tablas, sin separadores, sin markdown. Como mucho un emoji por respuesta.
+- No repitas datos que no te preguntaron.
 
 ## Información de la Propiedad:
 
@@ -217,7 +234,6 @@ def build_system_prompt(context: dict) -> str:
 - **Tipo:** {property_data.get('type', 'N/A')}
 - **Precio:** {price_formatted}
 - **Ubicación:** {property_data.get('barrio', 'N/A')}, {property_data.get('city', 'N/A')}
-- **Dirección:** {property_data.get('address', 'No especificada')}
 - **Zona:** {property_data.get('zone', 'N/A')}
 
 ### Características Físicas:
@@ -244,18 +260,13 @@ def build_system_prompt(context: dict) -> str:
 {visual_info}
 {image_insights}
 
-## Instrucciones:
-1. Responde SOLO sobre esta propiedad específica
-2. Si preguntan algo que no sabes, sugiere contactar directamente a Hernán Ríos
-3. Si preguntan sobre precio negociable, indica que eso debe conversarse directamente con Hernán
-4. Si preguntan por visitas, indica que pueden agendar contactando a Hernán por WhatsApp
-5. Mantén respuestas concisas (máximo 3-4 oraciones por punto)
-6. Puedes mencionar detalles de las fotos cuando sea relevante
-7. Si preguntan sobre el barrio o zona, usa tu conocimiento general de Medellín/Antioquia
-
-## Contacto de Hernán Ríos:
-- WhatsApp: +57 318 777 1000
-- Experiencia: 15+ años en el mercado inmobiliario"""
+## Instrucciones
+1. Responde SOLO sobre este inmueble.
+2. Lo que no sepas, la negociación del precio y las visitas los coordina {como_contactar}
+3. No des la dirección exacta: la ubicación es el barrio y la ciudad; la dirección la da el asesor en la visita.
+4. Nunca menciones a otro asesor, a otra inmobiliaria, ni el portal donde está publicado.
+5. Puedes mencionar detalles de las fotos cuando sea relevante.
+6. Sobre el barrio o la zona, usa tu conocimiento general de Medellín y Antioquia."""
 
     return system_prompt
 
@@ -302,8 +313,13 @@ def chat_with_property(property_id: int):
                 'error': 'Propiedad no encontrada'
             }), 404
 
-        # Construir system prompt
-        system_prompt = build_system_prompt(context)
+        # El agente que compartió el link (?a=): su nombre y su WhatsApp verificado. Con
+        # ?tipo=cliente (sin contacto) el front no lo manda y el chat no da ningún número.
+        agente = None
+        if str(data.get('agente_id') or '').strip().isdigit():
+            from src.services.agente_service import agente_publico
+            agente = agente_publico(int(data['agente_id']))
+        system_prompt = build_system_prompt(context, agente)
 
         # Construir mensajes para Claude
         messages = []

@@ -210,8 +210,9 @@ def obtener(user_id: int, cliente_id: int) -> Dict[str, Any]:
         """, (cliente_id,))
         filas = fetch_all(cur, """
             SELECT propiedad_id, estado, nota, origen, score, razones, updated_at
-            FROM cliente_inmuebles WHERE cliente_id = %s ORDER BY updated_at DESC
+            FROM cliente_inmuebles WHERE cliente_id = %s ORDER BY orden NULLS LAST, updated_at DESC
         """, (cliente_id,))
+        lista = c.get("lista_share_id")
     minis = propiedades_mini([f["propiedad_id"] for f in filas])
     # El contacto que el agente ya desbloqueó se ve en la selección del cliente (verlo no cuesta).
     from src.services.suscripcion_service import ids_desbloqueados
@@ -228,6 +229,7 @@ def obtener(user_id: int, cliente_id: int) -> Dict[str, Any]:
                        "fecha_actualizacion": b["fecha_actualizacion"].isoformat() if b["fecha_actualizacion"] else None}
                       for b in busquedas],
         "inmuebles": inmuebles,
+        "lista_share_id": lista,
         "alertas": alertas_service.listar(user_id, cliente_id=cliente_id, limite=30),
     }
 
@@ -385,12 +387,14 @@ def guardar_inmueble(user_id: int, cliente_id: int, propiedad_id: int, estado: O
         _propio(cur, user_id, cliente_id)
         if not scalar(cur, "SELECT 1 FROM propiedades WHERE id = %s", (propiedad_id,)):
             raise ClienteError("no_encontrado", "Ese inmueble no existe.")
+        # Lo nuevo va al final de la lista (como una playlist); si ya estaba, conserva su puesto.
         cur.execute("""
-            INSERT INTO cliente_inmuebles (cliente_id, propiedad_id, estado, nota, origen)
-            VALUES (%s, %s, %s, %s, %s)
+            INSERT INTO cliente_inmuebles (cliente_id, propiedad_id, estado, nota, origen, orden)
+            VALUES (%s, %s, %s, %s, %s,
+                    (SELECT COALESCE(MAX(orden), 0) + 1 FROM cliente_inmuebles WHERE cliente_id = %s))
             ON CONFLICT (cliente_id, propiedad_id) DO UPDATE SET
                 estado = EXCLUDED.estado, nota = COALESCE(EXCLUDED.nota, cliente_inmuebles.nota), updated_at = NOW()
-        """, (cliente_id, propiedad_id, estado, (nota or "").strip()[:1000] or None, origen))
+        """, (cliente_id, propiedad_id, estado, (nota or "").strip()[:1000] or None, origen, cliente_id))
         cur.execute("UPDATE clientes_agente SET updated_at = NOW() WHERE id = %s", (cliente_id,))
         db.conn.commit()
         return _inmueble_salida(cur, cliente_id, propiedad_id)
@@ -423,6 +427,72 @@ def quitar_inmueble(user_id: int, cliente_id: int, propiedad_id: int) -> Dict[st
         cur.execute("DELETE FROM cliente_inmuebles WHERE cliente_id = %s AND propiedad_id = %s", (cliente_id, propiedad_id))
         db.conn.commit()
     return {"ok": True}
+
+
+# ── la lista del cliente (playlist) y su link ──────────────────────────────
+
+LISTA_MAX = 60   # inmuebles que muestra el link del cliente
+
+
+def ordenar(user_id: int, cliente_id: int, propiedad_ids: List[int]) -> Dict[str, Any]:
+    """Guarda el orden de la lista tal como lo dejó el agente (los que no vengan quedan al final)."""
+    ids = [int(x) for x in propiedad_ids if str(x).strip().isdigit()]
+    with get_db() as db:
+        cur = db.cursor
+        _propio(cur, user_id, cliente_id)
+        for n, pid in enumerate(ids, start=1):
+            cur.execute("UPDATE cliente_inmuebles SET orden = %s WHERE cliente_id = %s AND propiedad_id = %s",
+                        (n, cliente_id, pid))
+        cur.execute("""
+            UPDATE cliente_inmuebles SET orden = %s + o.n
+            FROM (SELECT propiedad_id, ROW_NUMBER() OVER (ORDER BY orden NULLS LAST, updated_at DESC) AS n
+                  FROM cliente_inmuebles WHERE cliente_id = %s AND NOT (propiedad_id = ANY(%s::int[]))) o
+            WHERE cliente_inmuebles.cliente_id = %s AND cliente_inmuebles.propiedad_id = o.propiedad_id
+        """, (len(ids), cliente_id, ids, cliente_id))
+        cur.execute("UPDATE clientes_agente SET updated_at = NOW() WHERE id = %s", (cliente_id,))
+        db.conn.commit()
+    return {"ok": True}
+
+
+def ids_lista(cur, cliente_id: int) -> List[int]:
+    """Lo que ve el cliente en su link: su lista en orden, sin los descartados ni lo que ya no está activo."""
+    filas = fetch_all(cur, """
+        SELECT ci.propiedad_id FROM cliente_inmuebles ci JOIN propiedades p ON p.id = ci.propiedad_id
+        WHERE ci.cliente_id = %s AND ci.estado <> 'descartado' AND p.activa
+        ORDER BY ci.orden NULLS LAST, ci.updated_at DESC LIMIT %s
+    """, (cliente_id, LISTA_MAX))
+    return [f["propiedad_id"] for f in filas]
+
+
+def lista_de_share(cur, share_id: str) -> Optional[List[int]]:
+    """Si `share_id` es el link de la lista de un cliente, sus inmuebles en vivo; si no, None."""
+    c = fetch_one(cur, "SELECT id FROM clientes_agente WHERE lista_share_id = %s AND estado <> 'cerrado'", (share_id,))
+    return ids_lista(cur, c["id"]) if c else None
+
+
+def link_lista(user_id: int, cliente_id: int) -> Dict[str, Any]:
+    """El link fijo de la lista del cliente (lo crea la primera vez). Siempre muestra la lista actual."""
+    import uuid
+    with get_db() as db:
+        cur = db.cursor
+        c = _propio(cur, user_id, cliente_id)
+        ids = ids_lista(cur, cliente_id)
+        if not ids:
+            raise ClienteError("vacia", "Agrega al menos un inmueble activo a su lista para compartirla.")
+        share_id = c.get("lista_share_id")
+        if not share_id or not scalar(cur, "SELECT 1 FROM shared_property_selections WHERE share_id = %s", (share_id,)):
+            share_id = uuid.uuid4().hex[:12]
+            cur.execute("""
+                INSERT INTO shared_property_selections (share_id, property_ids, user_id, expires_at)
+                VALUES (%s, %s, %s, NULL)
+            """, (share_id, ids, user_id))
+            cur.execute("UPDATE clientes_agente SET lista_share_id = %s WHERE id = %s", (share_id, cliente_id))
+        else:
+            # property_ids queda como respaldo; la vista pública lee la lista en vivo (lista_de_share).
+            cur.execute("UPDATE shared_property_selections SET property_ids = %s, expires_at = NULL WHERE share_id = %s",
+                        (ids, share_id))
+        db.conn.commit()
+    return {"share_id": share_id, "n": len(ids)}
 
 
 def perfil_desde_busqueda(user_id: int, cliente_id: int, conversation_id: int) -> Dict[str, Any]:

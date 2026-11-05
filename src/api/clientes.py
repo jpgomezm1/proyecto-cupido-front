@@ -231,8 +231,23 @@ def guardar_inmueble(cliente_id):
     d = _json()
     if not d.get('propiedad_id'):
         return jsonify({"success": False, "error": "Falta propiedad_id"}), 400
+    origen = 'busqueda' if d.get('origen') == 'busqueda' else 'manual'
     return _manejar(lambda: _ok(svc.guardar_inmueble(_uid(), cliente_id, int(d['propiedad_id']),
-                                                     d.get('estado'), d.get('nota'))), 'guardar_inmueble')
+                                                     d.get('estado'), d.get('nota'), origen)), 'guardar_inmueble')
+
+
+@clientes_bp.route('/clientes/<int:cliente_id>/inmuebles/orden', methods=['PUT'])
+@require_chat_auth
+def ordenar_inmuebles(cliente_id):
+    """{ids: [propiedad_id, …]}: el orden de la lista del cliente, como la dejó el agente."""
+    return _manejar(lambda: _ok(svc.ordenar(_uid(), cliente_id, _json().get('ids') or [])), 'ordenar_inmuebles')
+
+
+@clientes_bp.route('/clientes/<int:cliente_id>/lista', methods=['POST'])
+@require_chat_auth
+def link_lista(cliente_id):
+    """El link fijo de la lista del cliente (/compartir/propiedades/<share_id>), siempre al día."""
+    return _manejar(lambda: _ok(svc.link_lista(_uid(), cliente_id)), 'link_lista')
 
 
 @clientes_bp.route('/clientes/<int:cliente_id>/inmuebles/<int:propiedad_id>', methods=['PATCH'])

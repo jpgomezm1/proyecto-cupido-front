@@ -176,8 +176,11 @@ def get_selection(share_id: str):
         """, (selection['id'],))
         db.conn.commit()
 
-        # Obtener las propiedades
-        property_ids = selection['property_ids']
+        # Obtener las propiedades. El link de la lista de un cliente (clientes_service.link_lista)
+        # se lee en vivo: si el agente quita, agrega u ordena, el cliente ve la lista al día.
+        from src.services.clientes_service import lista_de_share
+        en_vivo = lista_de_share(db.cursor, share_id)
+        property_ids = en_vivo if en_vivo is not None else selection['property_ids']
 
         # Construir info del agente si existe
         agent_info = None

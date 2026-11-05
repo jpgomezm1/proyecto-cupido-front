@@ -569,11 +569,11 @@ def conversacion_lectura(conversation_id):
         }), 500
 
 
-@conversations_bp.route('/<int:conversation_id>', methods=['PUT'])
+@conversations_bp.route('/<int:conversation_id>', methods=['PUT', 'PATCH'])
 @require_chat_auth
 def update_conversation(conversation_id):
     """
-    Actualiza el nombre de una conversación
+    Renombra la conversación o la liga a un cliente (PUT o PATCH; el front liga con PATCH).
 
     Body JSON:
     {
