@@ -30,8 +30,10 @@ Uso:
 import argparse
 import collections
 import os
+import re
 import sys
 from concurrent.futures import ThreadPoolExecutor
+from typing import Optional
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
@@ -96,16 +98,25 @@ def muestra(n: int) -> None:
         print(f"    #{f['id']} {v.motivo}  {f['url'][:80]}")
 
 
-def rescatar(dias: int, aplicar: bool) -> None:
+def rescatar(dias: int, aplicar: bool, telefono: Optional[str] = None) -> None:
+    """Con `telefono`, solo los inmuebles de ese agente (dueño o contacto), sin importar la fecha."""
+    if telefono:
+        d10 = "right(regexp_replace(coalesce({c}, ''), '\\D', '', 'g'), 10)"
+        filtro = f"({d10.format(c='agente_captador_telefono')} = %s OR {d10.format(c='telefono')} = %s)"
+        tel = re.sub(r"\D", "", telefono)[-10:]
+        params, que = (tel, tel), f"del celular …{tel[-4:]}"
+    else:
+        filtro = "fecha_actualizacion > NOW() - (%s * INTERVAL '1 day')"
+        params, que = (dias,), f"de los últimos {dias} días"
     with get_db() as db:
         filas = fetch_all(db.cursor, f"""
             SELECT id, url, titulo FROM propiedades
             WHERE NOT activa AND desactivada_por IS NULL
               AND url IS NOT NULL AND url <> '' AND {disp._SQL_SIN_PROPIOS}
-              AND fecha_actualizacion > NOW() - (%s * INTERVAL '1 day')
+              AND {filtro}
             ORDER BY fecha_actualizacion DESC
-        """, (dias,))
-    print(f"\nRevisando {len(filas)} inactivos de los últimos {dias} días que no bajó el validador…")
+        """, params)
+    print(f"\nRevisando {len(filas)} inactivos {que} que no bajó el validador…")
     with ThreadPoolExecutor(8) as pool:
         vivos = [(f, v) for f, v in pool.map(_diag, filas) if v.veredicto == "vivo"]
 
@@ -147,6 +158,7 @@ def main() -> None:
     ap.add_argument("--dias", type=int, default=90)
     ap.add_argument("--aplicar", action="store_true")
     ap.add_argument("--portal", choices=sorted(_PORTALES))
+    ap.add_argument("--telefono", help="con --rescatar: solo los inmuebles de este agente")
     a = ap.parse_args()
 
     if not os.getenv("DATABASE_URL"):
@@ -156,7 +168,7 @@ def main() -> None:
     elif a.muestra:
         muestra(a.muestra)
     elif a.rescatar:
-        rescatar(a.dias, a.aplicar)
+        rescatar(a.dias, a.aplicar, a.telefono)
     else:
         print(disp.revalidar_lote(n=a.lote, url_regex=_PORTALES.get(a.portal)))
 
