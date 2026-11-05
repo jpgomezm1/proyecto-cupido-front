@@ -5,6 +5,8 @@ Alertas de cruce: Fynder le avisa al agente cuando pasa algo que le sirve.
     sus clientes (mismo puntaje del buscador v3; umbral FYNDER_ALERTA_UMBRAL).
   - baja_precio / sube_precio: cambió el precio de algo que el agente guardó para
     un cliente o en favoritos, o que ahora encaja con un cliente por precio.
+  - interes_cliente: el cliente marcó «Me interesa» en el link de su lista
+    (clientes_service.responder_desde_lista); es la señal para abrir el contacto.
   - comprador: entró (o se compartió) un pedido de un comprador que encaja con un
     inmueble del agente (por su celular verificado). Se crea para todos; quien
     no tiene el beneficio (sin plan, Visita) la ve borrosa: sabe que hay un
@@ -46,6 +48,9 @@ def _salida(a: Dict[str, Any], mini: Dict[str, Any]) -> Dict[str, Any]:
             detalle = "Hay un comprador que encaja. Con Negocio, Cierre o Findy trabaja por ti ves qué busca y lo contactas."
         else:
             detalle = a.get("pedido_texto") or ("Encaja: " + ", ".join(a["razones"][:4]))
+    elif a["tipo"] == "interes_cliente":
+        titulo = f"A {nombre_c or 'tu cliente'} le interesa: {p.get('titulo') or 'un inmueble de su lista'}"
+        detalle = "Lo marcó en el link de su lista. Ya puedes abrir el contacto con una llave."
     elif a["tipo"] == "nuevo_inmueble":
         titulo = f"Nuevo para {nombre_c}: {p.get('titulo') or 'un inmueble'}"
         detalle = ("Cumple: " + ", ".join(a["razones"][:4])) if a["razones"] else lugar

@@ -178,9 +178,11 @@ def get_selection(share_id: str):
 
         # Obtener las propiedades. El link de la lista de un cliente (clientes_service.link_lista)
         # se lee en vivo: si el agente quita, agrega u ordena, el cliente ve la lista al día.
-        from src.services.clientes_service import lista_de_share
+        from src.services.clientes_service import info_lista, lista_de_share
         en_vivo = lista_de_share(db.cursor, share_id)
         property_ids = en_vivo if en_vivo is not None else selection['property_ids']
+        # Lista de un cliente: su primer nombre y lo que ya marcó («Me interesa» / «No es para mí»).
+        lista = info_lista(db.cursor, share_id) if en_vivo is not None else None
 
         # Construir info del agente si existe
         agent_info = None
@@ -201,7 +203,8 @@ def get_selection(share_id: str):
                     'share_id': selection['share_id'],
                     'properties': [],
                     'created_at': selection['created_at'].isoformat() if selection['created_at'] else None,
-                    'agent': agent_info
+                    'agent': agent_info,
+                    'lista': lista,
                 }
             }), 200
 
@@ -238,7 +241,8 @@ def get_selection(share_id: str):
                 'share_id': selection['share_id'],
                 'properties': properties,
                 'created_at': selection['created_at'].isoformat() if selection['created_at'] else None,
-                'agent': agent_info
+                'agent': agent_info,
+                'lista': lista,
             }
         }), 200
 
@@ -249,6 +253,30 @@ def get_selection(share_id: str):
     finally:
         if db:
             db.disconnect()
+
+
+@shared_selections_bp.route('/<share_id>/interes', methods=['POST'])
+def interes_cliente(share_id: str):
+    """
+    POST /api/shared-selections/:share_id/interes  {propiedad_id, interes: "si"|"no", motivo?}
+
+    Solo para el link de la lista de un cliente: «Me interesa» / «No es para mí». Sin sesión
+    (el link es del cliente); con límite por IP en main.py.
+    """
+    from src.services import clientes_service as cs
+    d = request.get_json(silent=True) or {}
+    pid = str(d.get('propiedad_id') or '').strip()
+    if not pid.isdigit():
+        return jsonify({'success': False, 'error': 'Falta el inmueble'}), 400
+    try:
+        r = cs.responder_desde_lista(share_id, int(pid), str(d.get('interes') or ''), d.get('motivo'))
+        return jsonify({'success': True, 'data': r})
+    except cs.ClienteError as e:
+        return jsonify({'success': False, 'error': e.mensaje, 'code': e.codigo}), 404 if e.codigo == 'no_encontrado' else 400
+    except Exception as e:
+        print(f"❌ Error en interes_cliente: {e}")
+        traceback.print_exc()
+        return jsonify({'success': False, 'error': 'Error en el servidor'}), 500
 
 
 @shared_selections_bp.route('/<share_id>/pdf', methods=['GET'])

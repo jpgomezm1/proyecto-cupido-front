@@ -209,7 +209,7 @@ def obtener(user_id: int, cliente_id: int) -> Dict[str, Any]:
             WHERE cliente_id = %s AND activa ORDER BY fecha_actualizacion DESC LIMIT 30
         """, (cliente_id,))
         filas = fetch_all(cur, """
-            SELECT propiedad_id, estado, nota, origen, score, razones, updated_at
+            SELECT propiedad_id, estado, nota, origen, score, razones, updated_at, respuesta_cliente, respuesta_at, motivo_cliente
             FROM cliente_inmuebles WHERE cliente_id = %s ORDER BY orden NULLS LAST, updated_at DESC
         """, (cliente_id,))
         lista = c.get("lista_share_id")
@@ -221,7 +221,7 @@ def obtener(user_id: int, cliente_id: int) -> Dict[str, Any]:
         "propiedad": {**minis[f["propiedad_id"]], "contacto_desbloqueado": f["propiedad_id"] in abiertos},
         "estado": f["estado"], "nota": f["nota"], "origen": f["origen"],
         "score": round(f["score"], 1) if f["score"] is not None else None, "razones": list(f["razones"] or []),
-        "updated_at": f["updated_at"].isoformat(),
+        "updated_at": f["updated_at"].isoformat(), **_respuesta(f),
     } for f in filas if f["propiedad_id"] in minis]
     return {
         **_salida(c),
@@ -365,16 +365,24 @@ def facetas(ped: Dict[str, Any], base: List[Dict[str, Any]]) -> List[Dict[str, A
     return out
 
 
+def _respuesta(f: Dict[str, Any]) -> Dict[str, Any]:
+    """Lo que el cliente marcó en el link de su lista (responder_desde_lista)."""
+    return {"respuesta_cliente": f.get("respuesta_cliente"),
+            "respuesta_at": f["respuesta_at"].isoformat() if f.get("respuesta_at") else None,
+            "motivo_cliente": f.get("motivo_cliente")}
+
+
 # ── selección del cliente ──────────────────────────────────────────────────
 
 def _inmueble_salida(cur, cliente_id: int, propiedad_id: int) -> Dict[str, Any]:
     f = fetch_one(cur, """
-        SELECT propiedad_id, estado, nota, origen, score, razones, updated_at
+        SELECT propiedad_id, estado, nota, origen, score, razones, updated_at, respuesta_cliente, respuesta_at, motivo_cliente
         FROM cliente_inmuebles WHERE cliente_id = %s AND propiedad_id = %s
     """, (cliente_id, propiedad_id))
     mini = propiedades_mini([propiedad_id]).get(propiedad_id)
     return {"propiedad": mini, "estado": f["estado"], "nota": f["nota"], "origen": f["origen"],
-            "score": f["score"], "razones": list(f["razones"] or []), "updated_at": f["updated_at"].isoformat()}
+            "score": f["score"], "razones": list(f["razones"] or []), "updated_at": f["updated_at"].isoformat(),
+            **_respuesta(f)}
 
 
 def guardar_inmueble(user_id: int, cliente_id: int, propiedad_id: int, estado: Optional[str] = None,
@@ -468,6 +476,61 @@ def lista_de_share(cur, share_id: str) -> Optional[List[int]]:
     """Si `share_id` es el link de la lista de un cliente, sus inmuebles en vivo; si no, None."""
     c = fetch_one(cur, "SELECT id FROM clientes_agente WHERE lista_share_id = %s AND estado <> 'cerrado'", (share_id,))
     return ids_lista(cur, c["id"]) if c else None
+
+
+def info_lista(cur, share_id: str) -> Optional[Dict[str, Any]]:
+    """Para la página del cliente: su primer nombre y lo que ya respondió de cada inmueble."""
+    c = fetch_one(cur, "SELECT id, nombre FROM clientes_agente WHERE lista_share_id = %s AND estado <> 'cerrado'",
+                  (share_id,))
+    if not c:
+        return None
+    filas = fetch_all(cur, """
+        SELECT propiedad_id, respuesta_cliente FROM cliente_inmuebles
+        WHERE cliente_id = %s AND respuesta_cliente IS NOT NULL
+    """, (c["id"],))
+    return {"cliente": (c["nombre"] or "").split(" ")[0] or None,
+            "respuestas": {str(f["propiedad_id"]): f["respuesta_cliente"] for f in filas}}
+
+
+def responder_desde_lista(share_id: str, propiedad_id: int, interes: str,
+                          motivo: Optional[str] = None) -> Dict[str, Any]:
+    """El cliente marca un inmueble de su link: «si» (me interesa) o «no» (no es para mí).
+
+    «si» lo pasa a «Le gusta» en la lista del agente y le manda una alerta: es la señal para abrir
+    el contacto con una llave. «no» no lo saca del link (el cliente puede cambiar de opinión): el
+    agente lo ve marcado y decide si lo descarta. Sin sesión: el link es del cliente.
+    """
+    if interes not in ("si", "no"):
+        raise ClienteError("invalido", "Respuesta no válida.")
+    with get_db() as db:
+        cur = db.cursor
+        c = fetch_one(cur, """
+            SELECT id, user_id FROM clientes_agente WHERE lista_share_id = %s AND estado <> 'cerrado'
+        """, (share_id,))
+        if not c:
+            raise ClienteError("no_encontrado", "Esta lista ya no está disponible.")
+        fila = fetch_one(cur, """
+            SELECT estado FROM cliente_inmuebles WHERE cliente_id = %s AND propiedad_id = %s AND estado <> 'descartado'
+        """, (c["id"], propiedad_id))
+        if not fila:
+            raise ClienteError("no_encontrado", "Ese inmueble ya no está en tu lista.")
+        # «Visita» ya es más que «Le gusta»: no se baja.
+        nuevo = "le_gusta" if interes == "si" and fila["estado"] in ("sugerido", "enviado") else fila["estado"]
+        cur.execute("""
+            UPDATE cliente_inmuebles SET respuesta_cliente = %s, respuesta_at = NOW(), motivo_cliente = %s,
+                   estado = %s, updated_at = NOW()
+            WHERE cliente_id = %s AND propiedad_id = %s
+        """, (interes, (motivo or "").strip()[:300] or None, nuevo, c["id"], propiedad_id))
+        # Una sola alerta por inmueble: si vuelve a decir que sí, se renueva como no leída.
+        cur.execute("DELETE FROM alertas WHERE user_id = %s AND cliente_id = %s AND propiedad_id = %s AND tipo = 'interes_cliente'",
+                    (c["user_id"], c["id"], propiedad_id))
+        if interes == "si":
+            cur.execute("""
+                INSERT INTO alertas (user_id, cliente_id, tipo, propiedad_id) VALUES (%s, %s, 'interes_cliente', %s)
+            """, (c["user_id"], c["id"], propiedad_id))
+        cur.execute("UPDATE clientes_agente SET updated_at = NOW() WHERE id = %s", (c["id"],))
+        db.conn.commit()
+    return {"respuesta": interes}
 
 
 def link_lista(user_id: int, cliente_id: int) -> Dict[str, Any]:

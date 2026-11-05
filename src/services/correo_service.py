@@ -401,8 +401,9 @@ def llave_comprada(nombre: str, email: str, pago: Dict[str, Any], **kw) -> None:
 def resumen_alertas(nombre: str, email: str, alertas: List[Dict[str, Any]], **kw) -> None:
     """Lo nuevo para los clientes del agente y los cambios de precio de lo que guardó."""
     n = _primer_nombre(nombre)
+    interes = [a for a in alertas if a["tipo"] == "interes_cliente"]
     nuevos = [a for a in alertas if a["tipo"] == "nuevo_inmueble"]
-    precios = [a for a in alertas if a["tipo"] != "nuevo_inmueble"]
+    precios = [a for a in alertas if a["tipo"] not in ("nuevo_inmueble", "interes_cliente")]
 
     def tarjeta(a: Dict[str, Any]) -> str:
         p = a.get("propiedad") or {}
@@ -428,19 +429,23 @@ def resumen_alertas(nombre: str, email: str, alertas: List[Dict[str, Any]], **kw
 
     clientes = sorted({a["cliente"]["nombre"] for a in nuevos if a.get("cliente")})
     para = (", ".join(clientes[:3]) + (" y otros" if len(clientes) > 3 else "")) if clientes else ""
-    if nuevos:
+    if interes:
+        intro = f"{len(interes)} {'inmueble le interesó' if len(interes) == 1 else 'inmuebles les interesaron'} a tus clientes."
+    elif nuevos:
         intro = f"Entraron {len(nuevos)} {'inmueble' if len(nuevos) == 1 else 'inmuebles'} para {_e(para)}."
     else:
         intro = f"{len(precios)} {'cambio' if len(precios) == 1 else 'cambios'} de precio en lo que guardaste."
     cuerpo = (_parrafo(f"{_e(n)}, esto es lo nuevo desde tu último resumen.")
-              + bloque("Para tus clientes", nuevos) + bloque("Cambios de precio", precios)
+              + bloque("Les interesa a tus clientes", interes) + bloque("Para tus clientes", nuevos) + bloque("Cambios de precio", precios)
               + _parrafo('<span style="color:#6B6B6B;font-size:12px;">Puedes apagar estos correos en Mi cuenta → Perfil.</span>'))
     html_ = _layout(preheader=intro, icono="findy-busca", eyebrow="Alertas de Fynder",
-                    titulo="Novedades para tus clientes" if nuevos else "Cambios de precio",
+                    titulo="Novedades para tus clientes" if (nuevos or interes) else "Cambios de precio",
                     intro=intro, cuerpo=cuerpo, cta=("Verlas en Fynder", f"{_frontend()}/app/clientes"))
     lineas = [f"- {a['titulo']} ({a['detalle']})" for a in alertas[:16]]
     texto = f"{n}, esto es lo nuevo en Fynder:\n\n" + "\n".join(lineas) + f"\n\n{_frontend()}/app/clientes"
-    if nuevos:
+    if interes:
+        asunto = f"♥ {len(interes)} {'inmueble le interesó' if len(interes) == 1 else 'inmuebles les interesaron'} a tus clientes"
+    elif nuevos:
         asunto = f"🏠 {len(nuevos)} {'opción nueva' if len(nuevos) == 1 else 'opciones nuevas'} para tus clientes"
     else:
         asunto = f"💲 {len(precios)} {'cambio' if len(precios) == 1 else 'cambios'} de precio en lo que guardaste"
