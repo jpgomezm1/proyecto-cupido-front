@@ -540,6 +540,38 @@ def cuenta_eliminada(nombre: str, email: str, **kw) -> None:
     enviar(email, "Tu cuenta de Fynder quedó cerrada", html_, texto, "cuenta_eliminada", **kw)
 
 
+def codigo_clave(nombre: str, email: str, codigo: str, minutos: int, **kw) -> None:
+    """«¿Olvidaste tu clave?»: el código para poner una clave nueva (clave_service)."""
+    n = _primer_nombre(nombre)
+    cuerpo = _parrafo(f"{_e(n)}, pediste cambiar la clave de tu cuenta de Fynder. Escribe este código "
+                      "en la pantalla donde lo pediste:") + \
+        (f'<p style="margin:18px 0;padding:18px 20px;background:{FONDO};border-radius:16px;text-align:center;'
+         f'font-family:{FUENTE};font-size:32px;font-weight:700;letter-spacing:8px;color:{TINTA};">{_e(codigo)}</p>') + \
+        _parrafo(f'<span style="color:#6B6B6B;">Vence en {minutos} minutos. Si no lo pediste, ignora este correo: '
+                 "tu clave sigue igual.</span>")
+    html_ = _layout(preheader=f"Tu código es {codigo}. Vence en {minutos} minutos.", icono="llave",
+                    eyebrow="Cambiar tu clave", titulo="Tu código para entrar de nuevo",
+                    intro="Con él pones una clave nueva y entras a tu cuenta.", cuerpo=cuerpo)
+    texto = (f"{n}, tu código para cambiar la clave de Fynder es {codigo}. Vence en {minutos} minutos. "
+             "Si no lo pediste, ignora este correo.")
+    enviar(email, f"{codigo} es tu código de Fynder", html_, texto, "codigo_clave", **kw)
+
+
+def clave_cambiada(nombre: str, email: str, **kw) -> None:
+    """Aviso de que la clave cambió (por si no fue el agente)."""
+    if not destinatario_real(email):
+        return
+    n = _primer_nombre(nombre)
+    cuerpo = _parrafo(f"{_e(n)}, la clave de tu cuenta de Fynder cambió y cerramos las sesiones abiertas "
+                      "en otros navegadores.") + \
+        _parrafo('<span style="color:#6B6B6B;">Si no fuiste tú, responde este correo de inmediato.</span>')
+    html_ = _layout(preheader="La clave de tu cuenta de Fynder cambió.", icono="llave", eyebrow="Tu cuenta",
+                    titulo="Cambiaste tu clave", intro="Ya puedes entrar con la clave nueva.", cuerpo=cuerpo,
+                    cta=("Entrar a Fynder", f"{_frontend()}/entrar"))
+    texto = f"{n}, la clave de tu cuenta de Fynder cambió. Si no fuiste tú, responde este correo de inmediato."
+    enviar(email, "Cambiaste tu clave de Fynder", html_, texto, "clave_cambiada", **kw)
+
+
 CATEGORIAS_SOPORTE = {"pago": "Pagos y planes", "contacto": "Un contacto o una llave", "cuenta": "Mi cuenta",
                       "ia": "Conexión con mi IA", "inmueble": "Mis inmuebles", "otro": "Otro tema"}
 

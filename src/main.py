@@ -257,6 +257,8 @@ for _ep, _lim in (
     # Fuerza bruta de claves.
     ("auth.login", "5 per minute;30 per hour"),
     ("chat_auth.login", "8 per minute;40 per hour"),
+    ("registro.clave_codigo", "5 per hour;20 per day"),
+    ("registro.clave_restablecer", "10 per hour;30 per day"),
     # Valorador público: cada valoración consulta la base y cada contacto manda un WhatsApp.
     ("valorador.valorar", "30 per hour;100 per day"),
     ("valorador.contacto", "6 per hour;15 per day"),

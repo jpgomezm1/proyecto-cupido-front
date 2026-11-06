@@ -7,6 +7,10 @@ API de registro autogestionado y verificación del celular.
          → envía un código de 6 dígitos por WhatsApp
     POST /api/chat/telefono/verificar {codigo}      (require_chat_auth)
          → verifica el celular y otorga los créditos de prueba
+    POST /api/chat/clave/codigo {usuario}                      (público)
+         → «¿Olvidaste tu clave?»: código por WhatsApp (celular verificado) y correo
+    POST /api/chat/clave/restablecer {usuario, codigo, clave}  (público)
+         → cambia la clave y cierra las sesiones web anteriores (clave_service.py)
 
 La lógica vive en `src/services/registro_service.py`.
 """
@@ -86,3 +90,28 @@ def verificar():
         return _error(e)
     except Exception as e:
         return _fallo(e, 'verificar_codigo')
+
+
+@registro_bp.route('/clave/codigo', methods=['POST'])
+def clave_codigo():
+    from src.services import clave_service
+    d = request.get_json(silent=True) or {}
+    try:
+        return jsonify({"success": True, "data": clave_service.solicitar(d.get('usuario'), request.remote_addr)})
+    except svc.RegistroError as e:
+        return _error(e)
+    except Exception as e:
+        return _fallo(e, 'clave_codigo')
+
+
+@registro_bp.route('/clave/restablecer', methods=['POST'])
+def clave_restablecer():
+    from src.services import clave_service
+    d = request.get_json(silent=True) or {}
+    try:
+        return jsonify({"success": True,
+                        "data": clave_service.restablecer(d.get('usuario'), d.get('codigo'), d.get('clave'))})
+    except svc.RegistroError as e:
+        return _error(e)
+    except Exception as e:
+        return _fallo(e, 'clave_restablecer')

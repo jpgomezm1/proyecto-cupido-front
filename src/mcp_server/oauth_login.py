@@ -157,7 +157,6 @@ form .field:first-of-type{ margin-top:0; }
 main{ padding-bottom:64px; }
 """
 
-_WA_CLAVE = brand.wa_link("Hola, olvidé mi clave de Fynder y necesito recuperarla.")
 
 _LOGIN_BODY = """
 <div class="wrap wrap-sm">__HEADER__
@@ -224,7 +223,7 @@ def _render_login(rid: str, error: str = "", email: str = "", destino: Optional[
             .replace("__FOOTER__", brand.footer())
             .replace("__FINDY__", brand.FINDY)
             .replace("__URL_REGISTRO__", html.escape(f"{brand.frontend_url()}/registro?desde=mcp"))
-            .replace("__WA_CLAVE__", html.escape(_WA_CLAVE))
+            .replace("__WA_CLAVE__", html.escape(f"{brand.frontend_url()}/recuperar-clave"))
             .replace("__URL_TERMINOS__", html.escape(url_terminos()))
             .replace("__DESCRIBED__", 'aria-describedby="login-error" aria-invalid="true"' if error else "")
             .replace("__ERROR__", err_html)
