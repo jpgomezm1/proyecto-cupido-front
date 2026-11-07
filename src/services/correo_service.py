@@ -398,12 +398,14 @@ def llave_comprada(nombre: str, email: str, pago: Dict[str, Any], **kw) -> None:
     enviar(email, "✅ Tu llave ya está lista", html_, texto, "pago_aprobado", **kw)
 
 
-def resumen_alertas(nombre: str, email: str, alertas: List[Dict[str, Any]], **kw) -> None:
-    """Lo nuevo para los clientes del agente y los cambios de precio de lo que guardó."""
+def resumen_alertas(nombre: str, email: str, alertas: List[Dict[str, Any]], mas_en_app: int = 0, **kw) -> None:
+    """Lo nuevo para los clientes del agente, compradores para sus inmuebles y cambios de precio.
+    `alertas` ya viene recortada a lo mejor (alertas_service.para_correo); `mas_en_app` es el resto."""
     n = _primer_nombre(nombre)
     interes = [a for a in alertas if a["tipo"] == "interes_cliente"]
     nuevos = [a for a in alertas if a["tipo"] == "nuevo_inmueble"]
-    precios = [a for a in alertas if a["tipo"] not in ("nuevo_inmueble", "interes_cliente")]
+    compradores = [a for a in alertas if a["tipo"] == "comprador"]
+    precios = [a for a in alertas if a["tipo"] in ("baja_precio", "sube_precio")]
 
     def tarjeta(a: Dict[str, Any]) -> str:
         p = a.get("propiedad") or {}
@@ -433,13 +435,20 @@ def resumen_alertas(nombre: str, email: str, alertas: List[Dict[str, Any]], **kw
         intro = f"{len(interes)} {'inmueble le interesó' if len(interes) == 1 else 'inmuebles les interesaron'} a tus clientes."
     elif nuevos:
         intro = f"Entraron {len(nuevos)} {'inmueble' if len(nuevos) == 1 else 'inmuebles'} para {_e(para)}."
+    elif compradores:
+        intro = (f"{'Hay un comprador' if len(compradores) == 1 else f'Hay {len(compradores)} compradores'} "
+                 "que encajan con tus inmuebles.")
     else:
         intro = f"{len(precios)} {'cambio' if len(precios) == 1 else 'cambios'} de precio en lo que guardaste."
-    cuerpo = (_parrafo(f"{_e(n)}, esto es lo nuevo desde tu último resumen.")
-              + bloque("Les interesa a tus clientes", interes) + bloque("Para tus clientes", nuevos) + bloque("Cambios de precio", precios)
+    mas = (_parrafo(f'<span style="color:#6B6B6B;">Y {mas_en_app} {"novedad más" if mas_en_app == 1 else "novedades más"} '
+                    "en la campana de la app.</span>") if mas_en_app > 0 else "")
+    cuerpo = (_parrafo(f"{_e(n)}, esto es lo más importante desde tu último resumen.")
+              + bloque("Les interesa a tus clientes", interes) + bloque("Para tus clientes", nuevos)
+              + bloque("Compradores para tus inmuebles", compradores) + bloque("Cambios de precio", precios) + mas
               + _parrafo('<span style="color:#6B6B6B;font-size:12px;">Puedes apagar estos correos en Mi cuenta → Perfil.</span>'))
-    html_ = _layout(preheader=intro, icono="findy-busca", eyebrow="Alertas de Fynder",
-                    titulo="Novedades para tus clientes" if (nuevos or interes) else "Cambios de precio",
+    titulo = ("Novedades para tus clientes" if (nuevos or interes)
+              else "Compradores para tus inmuebles" if compradores else "Cambios de precio")
+    html_ = _layout(preheader=intro, icono="findy-busca", eyebrow="Alertas de Fynder", titulo=titulo,
                     intro=intro, cuerpo=cuerpo, cta=("Verlas en Fynder", f"{_frontend()}/app/clientes"))
     lineas = [f"- {a['titulo']} ({a['detalle']})" for a in alertas[:16]]
     texto = f"{n}, esto es lo nuevo en Fynder:\n\n" + "\n".join(lineas) + f"\n\n{_frontend()}/app/clientes"
@@ -447,6 +456,8 @@ def resumen_alertas(nombre: str, email: str, alertas: List[Dict[str, Any]], **kw
         asunto = f"♥ {len(interes)} {'inmueble le interesó' if len(interes) == 1 else 'inmuebles les interesaron'} a tus clientes"
     elif nuevos:
         asunto = f"🏠 {len(nuevos)} {'opción nueva' if len(nuevos) == 1 else 'opciones nuevas'} para tus clientes"
+    elif compradores:
+        asunto = f"🙋 {'Un comprador' if len(compradores) == 1 else f'{len(compradores)} compradores'} para tus inmuebles"
     else:
         asunto = f"💲 {len(precios)} {'cambio' if len(precios) == 1 else 'cambios'} de precio en lo que guardaste"
     enviar(email, asunto, html_, texto, "resumen_alertas", **kw)

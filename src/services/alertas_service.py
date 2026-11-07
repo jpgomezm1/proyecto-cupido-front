@@ -26,10 +26,14 @@ from src.services import busqueda
 from src.services.db import fetch_all, fetch_one, get_db, scalar
 
 UMBRAL = float(os.getenv("FYNDER_ALERTA_UMBRAL", "72"))
-HORAS_CORREO = float(os.getenv("FYNDER_ALERTA_CORREO_HORAS", "12"))
+HORAS_CORREO = float(os.getenv("FYNDER_ALERTA_CORREO_HORAS", "24"))   # un resumen al día
 MAX_POR_CLIENTE = 5          # alertas nuevas por cliente en una corrida (lo mejor primero)
-UMBRAL_COMPRADOR = int(os.getenv("FYNDER_ALERTA_COMPRADOR_UMBRAL", "70"))
-MAX_COMPRADORES_POR_INMUEBLE = 3   # por corrida
+UMBRAL_COMPRADOR = int(os.getenv("FYNDER_ALERTA_COMPRADOR_UMBRAL", "78"))
+# Topes de la semana 1 (546 alertas en 3,5 días, 0 compradores abiertos): pocas y buenas.
+MAX_COMPRADORES_POR_INMUEBLE = 3   # por inmueble en DIAS_TOPE_INMUEBLE
+DIAS_TOPE_INMUEBLE = 7
+MAX_COMPRADORES_POR_DIA = 5        # por agente en 24 h
+MAX_EN_CORREO = 6                  # el resumen trae lo mejor; el resto queda en la campana
 
 
 def _m(v) -> str:
@@ -214,8 +218,17 @@ def _compradores(cur, pedidos: List[Dict[str, Any]]) -> int:
     if not inventario:
         return 0
     fichas = [(p, comp._ficha_desde_propiedad(p)) for p in inventario]
-    creadas = 0
-    por_inmueble: Dict[int, int] = {}
+    # Topes que cuentan lo ya creado (no solo esta corrida, que corre cada 30 min): en la primera
+    # semana salían ~20 compradores por agente al día y nadie abrió ninguno.
+    por_inmueble: Dict[int, int] = {f["propiedad_id"]: f["n"] for f in fetch_all(cur, f"""
+        SELECT propiedad_id, COUNT(*) AS n FROM alertas
+        WHERE tipo = 'comprador' AND created_at > NOW() - INTERVAL '{DIAS_TOPE_INMUEBLE} days' GROUP BY 1
+    """)}
+    por_agente: Dict[int, int] = {f["user_id"]: f["n"] for f in fetch_all(cur, """
+        SELECT user_id, COUNT(*) AS n FROM alertas
+        WHERE tipo = 'comprador' AND created_at > NOW() - INTERVAL '1 day' GROUP BY 1
+    """)}
+    candidatas = []
     for ped in pedidos:
         crit = ped["criterios"] if isinstance(ped["criterios"], dict) else {}
         tel_ped = "".join(ch for ch in (ped.get("agente_telefono") or "") if ch.isdigit())[-10:]
@@ -229,19 +242,29 @@ def _compradores(cur, pedidos: List[Dict[str, Any]]) -> int:
                 continue
             if p["dueno_tel"] == tel_ped or ped.get("user_id") == p["dueno_id"]:
                 continue   # su propio pedido
-            if por_inmueble.get(p["id"], 0) >= MAX_COMPRADORES_POR_INMUEBLE:
-                continue
             puntaje, razones, descartado, _, _ = comp.puntuar_pedido(ficha, crit)   # la mejor opción del pedido
             if descartado or puntaje < UMBRAL_COMPRADOR:
                 continue
-            cur.execute("""
-                INSERT INTO alertas (user_id, tipo, propiedad_id, pedido_id, score, razones)
-                VALUES (%s, 'comprador', %s, %s, %s, %s) ON CONFLICT DO NOTHING RETURNING id
-            """, (p["dueno_id"], p["id"], ped["id"], puntaje,
-                  [r["texto"] for r in razones if r.get("ok")][:6] if razones and isinstance(razones[0], dict) else list(razones or [])[:6]))
-            if cur.fetchone():
-                creadas += 1
-                por_inmueble[p["id"]] = por_inmueble.get(p["id"], 0) + 1
+            textos = [r["texto"] for r in razones if r.get("ok")][:6] if razones and isinstance(razones[0], dict) \
+                else list(razones or [])[:6]
+            candidatas.append((puntaje, p["dueno_id"], p["id"], ped["id"], textos))
+    return _insertar_compradores(cur, candidatas, por_inmueble, por_agente)
+
+
+def _insertar_compradores(cur, candidatas, por_inmueble: Dict[int, int], por_agente: Dict[int, int]) -> int:
+    """Las mejores primero, respetando los topes por inmueble (semana) y por agente (día)."""
+    creadas = 0
+    for puntaje, user_id, pid, pedido_id, textos in sorted(candidatas, key=lambda c: c[0], reverse=True):
+        if por_inmueble.get(pid, 0) >= MAX_COMPRADORES_POR_INMUEBLE or por_agente.get(user_id, 0) >= MAX_COMPRADORES_POR_DIA:
+            continue
+        cur.execute("""
+            INSERT INTO alertas (user_id, tipo, propiedad_id, pedido_id, score, razones)
+            VALUES (%s, 'comprador', %s, %s, %s, %s) ON CONFLICT DO NOTHING RETURNING id
+        """, (user_id, pid, pedido_id, puntaje, textos))
+        if cur.fetchone():
+            creadas += 1
+            por_inmueble[pid] = por_inmueble.get(pid, 0) + 1
+            por_agente[user_id] = por_agente.get(user_id, 0) + 1
     return creadas
 
 
@@ -333,6 +356,18 @@ def generar(max_inmuebles: int = 400) -> Dict[str, int]:
 
 # ── resumen por correo ─────────────────────────────────────────────────────
 
+_PRIORIDAD = {"interes_cliente": 0, "nuevo_inmueble": 1, "comprador": 2, "baja_precio": 3, "sube_precio": 4}
+
+
+def para_correo(alertas: List[Dict[str, Any]], tope: int = MAX_EN_CORREO) -> List[Dict[str, Any]]:
+    """Lo que va en el correo: todo lo de «Me interesa» y, después, lo mejor de cada tipo hasta el tope.
+    Las demás se marcan igual como enviadas (quedan en la campana) para no arrastrarlas al día siguiente."""
+    orden = sorted(alertas, key=lambda a: (_PRIORIDAD.get(a["tipo"], 9), -(a.get("score") or 0)))
+    interes = [a for a in orden if a["tipo"] == "interes_cliente"]
+    resto = [a for a in orden if a["tipo"] != "interes_cliente"]
+    return interes + resto[:max(0, tope - len(interes))]
+
+
 def enviar_resumenes() -> Dict[str, int]:
     """Un correo por agente con las alertas nuevas que no ha visto, como máximo cada HORAS_CORREO."""
     from src.services import correo_service
@@ -347,7 +382,10 @@ def enviar_resumenes() -> Dict[str, int]:
                    OR (EXISTS (SELECT 1 FROM complementos_periodos k WHERE k.user_id = u.id
                                AND k.codigo IN ('trabaja', 'ambos') AND k.inicio <= NOW() AND NOW() < k.fin)
                        AND EXISTS (SELECT 1 FROM alertas a WHERE a.user_id = u.id AND a.tipo = 'comprador'
-                                   AND a.correo_at IS NULL AND a.leida_at IS NULL)))
+                                   AND a.correo_at IS NULL AND a.leida_at IS NULL))
+                   -- «Me interesa» del cliente: es la señal para abrir el contacto, no espera al resumen.
+                   OR EXISTS (SELECT 1 FROM alertas a WHERE a.user_id = u.id AND a.tipo = 'interes_cliente'
+                              AND a.correo_at IS NULL AND a.leida_at IS NULL))
               AND EXISTS (SELECT 1 FROM alertas a WHERE a.user_id = u.id AND a.correo_at IS NULL AND a.leida_at IS NULL
                           AND a.created_at > NOW() - INTERVAL '3 days')
         """)
@@ -360,8 +398,9 @@ def enviar_resumenes() -> Dict[str, int]:
         alertas = [a for a in alertas if a["id"] in pendientes]
         if not alertas:
             continue
+        mejores = para_correo(alertas)
         try:
-            correo_service.resumen_alertas(u["nombre"], u["email"], alertas)
+            correo_service.resumen_alertas(u["nombre"], u["email"], mejores, mas_en_app=len(alertas) - len(mejores))
         except Exception as e:  # noqa: BLE001 — un correo fallido no frena a los demás
             print(f"[ALERTAS] correo a {u['id']} falló: {e}")
             continue
