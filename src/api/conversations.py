@@ -431,6 +431,7 @@ def get_conversation(conversation_id):
                             msg['response_type'] = sr['response_type']
                 mensajes.append(msg)
 
+            _con_votos(db, request.chat_user['id'], mensajes)
             # Los resultados guardados pueden traer contactos (filas viejas).
             conversation['mensajes'] = sin_contacto(mensajes)
 
@@ -446,6 +447,65 @@ def get_conversation(conversation_id):
             'success': False,
             'error': str(e)
         }), 500
+
+
+MOTIVOS_VOTO = ('no_entendio', 'resultados', 'faltan_datos', 'lento', 'otro')
+
+
+def _con_votos(db, user_id, mensajes):
+    """El 👍/👎 que el agente le dio a cada respuesta (migración 081). Sin la tabla, sigue sin votos."""
+    ids = [m['id'] for m in mensajes if m.get('role') == 'assistant' and m.get('id')]
+    if not ids:
+        return
+    try:
+        db.cursor.execute("SELECT mensaje_id, voto, motivo FROM findy_votos WHERE user_id = %s AND mensaje_id = ANY(%s)",
+                          (user_id, ids))
+        votos = {f['mensaje_id']: f for f in db.cursor.fetchall()}
+    except Exception as e:  # noqa: BLE001
+        print(f"⚠️ [VOTOS] {e}")
+        db.conn.rollback()
+        return
+    for m in mensajes:
+        v = votos.get(m.get('id'))
+        if v:
+            m['voto'] = {'voto': v['voto'], 'motivo': v['motivo']}
+
+
+@conversations_bp.route('/mensajes/<int:mensaje_id>/voto', methods=['POST'])
+@require_chat_auth
+def votar_respuesta(mensaje_id):
+    """👍/👎 a una respuesta de Findy. Body: {voto: 1|-1, motivo?, comentario?}. Solo en sus conversaciones."""
+    d = request.get_json(silent=True) or {}
+    try:
+        voto = int(d.get('voto'))
+    except (TypeError, ValueError):
+        voto = 0
+    if voto not in (1, -1):
+        return jsonify({'success': False, 'error': 'El voto es 1 o -1'}), 400
+    motivo = d.get('motivo') if d.get('motivo') in MOTIVOS_VOTO else None
+    comentario = (str(d.get('comentario') or '').strip()[:1000]) or None
+    user_id = request.chat_user['id']
+    try:
+        with DatabaseManager() as db:
+            db.cursor.execute("""
+                SELECT 1 FROM mensajes_conversacion m JOIN conversaciones_busqueda c ON c.id = m.conversacion_id
+                WHERE m.id = %s AND m.role = 'assistant' AND c.user_id = %s
+            """, (mensaje_id, user_id))
+            if not db.cursor.fetchone():
+                return jsonify({'success': False, 'error': 'Mensaje no encontrado'}), 404
+            db.cursor.execute("""
+                INSERT INTO findy_votos (mensaje_id, user_id, voto, motivo, comentario)
+                VALUES (%s, %s, %s, %s, %s)
+                ON CONFLICT (mensaje_id, user_id) DO UPDATE
+                   SET voto = EXCLUDED.voto, motivo = EXCLUDED.motivo,
+                       comentario = COALESCE(EXCLUDED.comentario, findy_votos.comentario), updated_at = NOW()
+            """, (mensaje_id, user_id, voto, motivo, comentario))
+            db.conn.commit()
+        return jsonify({'success': True, 'data': {'voto': voto, 'motivo': motivo}})
+    except Exception as e:
+        print(f"Error guardando voto: {e}")
+        traceback.print_exc()
+        return jsonify({'success': False, 'error': 'No se pudo guardar'}), 500
 
 
 @conversations_bp.route('/public/<string:token>', methods=['GET'])
