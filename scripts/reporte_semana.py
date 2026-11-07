@@ -25,6 +25,10 @@ def _pct(a, b) -> str:
     return f"{round(100 * a / b)} %" if b else "—"
 
 
+def _seg(ms) -> str:
+    return f"{float(ms) / 1000:.1f} s".replace(".", ",") if ms else "—"
+
+
 def _tabla(filas, columnas) -> str:
     if not filas:
         return "_(nada)_\n"
@@ -145,7 +149,7 @@ def informe(desde: str, hasta: str, excluir: list) -> str:
     md.append(f"- {findy.get('preguntas') or 0} preguntas de {findy.get('agentes') or 0} agentes; "
               f"{findy.get('sin_resultado') or 0} de {findy.get('respuestas') or 0} respuestas sin resultados.\n"
               f"- Compradores: {findy.get('compradores') or 0} (por link: {findy.get('por_link') or 0}).\n"
-              f"- Tiempo de respuesta: la mitad en {findy.get('p50') or '—'} ms; el 90 % en {findy.get('p90') or '—'} ms.\n")
+              f"- Tiempo de respuesta: la mitad en {_seg(findy.get('p50'))}; el 90 % en {_seg(findy.get('p90'))}.\n")
     md.append("\n**Sin resultados (sin contar mercado):**\n")
     md.append(_tabla(sin_resp, [("Pregunta", "pregunta"), ("Modo", "modo")]))
     arriba = sum(1 for v in votos if v["voto"] == 1)
