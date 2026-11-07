@@ -9,6 +9,7 @@ from flask import Blueprint, g, request, jsonify
 from datetime import datetime
 import traceback
 import json
+import re
 
 from src.db.database import DatabaseManager
 from src.core.search_agent import PropertySearchAgent
@@ -70,6 +71,42 @@ def _con_clientes(db, conversaciones):
         return
     for c in conversaciones:
         c['cliente'] = por_conv.get(c.get('id'))
+
+
+_CLIENTE_MENCIONADO = re.compile(
+    r"\bpara (?:mi |la |el )?(?:cliente|clienta)\s+([A-ZÁÉÍÓÚÑ][\wáéíóúñü]+(?:\s+[A-ZÁÉÍÓÚÑ][\wáéíóúñü]+){0,2})")
+
+
+def _ligar_cliente_mencionado(db, conversation_id, user_id, texto):
+    """«…para mi cliente Angela Bravo»: si la conversación no tiene cliente y el agente tiene uno activo
+    con ese nombre, la liga a él. Devuelve {id, nombre, perfil} o None. Nunca crea clientes."""
+    m = _CLIENTE_MENCIONADO.search(texto or "")
+    if not m:
+        return None
+    try:
+        db.cursor.execute("SELECT cliente_id FROM conversaciones_busqueda WHERE id = %s AND user_id = %s",
+                          (conversation_id, user_id))
+        fila = db.cursor.fetchone()
+        if not fila or fila['cliente_id']:
+            return None
+        nombre = " ".join(m.group(1).split())
+        db.cursor.execute("""
+            SELECT id, nombre, perfil FROM clientes_agente
+            WHERE user_id = %s AND estado = 'activo'
+              AND (lower(nombre) = lower(%s) OR lower(nombre) LIKE lower(%s) || ' %%')
+            ORDER BY (lower(nombre) = lower(%s)) DESC, updated_at DESC LIMIT 2
+        """, (user_id, nombre, nombre, nombre))
+        filas = db.cursor.fetchall()
+        if not filas or (len(filas) > 1 and filas[0]['nombre'].lower() != nombre.lower()):
+            return None   # nadie o ambiguo (dos «Angela»): mejor no adivinar
+        c = filas[0]
+        db.cursor.execute("UPDATE conversaciones_busqueda SET cliente_id = %s, fecha_actualizacion = NOW() WHERE id = %s",
+                          (c['id'], conversation_id))
+        return {'id': c['id'], 'nombre': c['nombre'], 'perfil': c['perfil'] or None}
+    except Exception as e:  # noqa: BLE001 — si falla, se busca como siempre
+        print(f"⚠️ [CLIENTE-MENCIONADO] {e}")
+        db.conn.rollback()
+        return None
 
 
 def _perfil_del_cliente(db, conversation_id):
@@ -1630,7 +1667,19 @@ def _execute_search_v3(db, conversation_id, user_id, user_message, criteria,
                        conv_nombre, total_mensajes, original_content):
     start_time = datetime.now()
     previo = (criteria or {}).get('pedido_v3') or _perfil_del_cliente(db, conversation_id)
-    search_response = busqueda_v3.buscar_compat(original_content, previo=previo)
+    # «Busco para mi cliente Angela Bravo»: si ya es su cliente, se liga la búsqueda y se busca con su perfil.
+    ligado = _ligar_cliente_mencionado(db, conversation_id, user_id, original_content)
+    if ligado and ligado.get('perfil') and busqueda_v3.chips(ligado['perfil']) \
+            and not busqueda_v3.trae_pedido(original_content):
+        search_response = busqueda_v3.buscar_compat(busqueda_v3.texto_de_pedido(ligado['perfil']),
+                                                    pedido=ligado['perfil'])
+        search_response['nota'] = f"Busqué con el perfil de {ligado['nombre']}."
+    else:
+        search_response = busqueda_v3.buscar_compat(original_content, previo=(ligado or {}).get('perfil') or previo)
+        if ligado and not search_response.get('total_found') and search_response.get('success', True):
+            search_response['mensaje_usuario'] = (
+                f"Ligué esta búsqueda a {ligado['nombre']}. Cuéntame qué busca: tipo de inmueble, zona y "
+                "presupuesto, y lo guardas como su perfil con un toque.")
     _recortar_a_las_mejores(db, conversation_id, previo, search_response)
     elapsed_ms = int((datetime.now() - start_time).total_seconds() * 1000)
     accumulated_criteria = search_response.get('criteria') or {}
@@ -1680,6 +1729,8 @@ def _guardar_y_responder(db, conversation_id, user_id, user_message, criteria,
         assistant_content = search_response['mensaje_usuario']
     else:
         assistant_content = "No encontré propiedades que coincidan exactamente. Intenta con criterios más amplios."
+    if search_response.get('nota') and not search_failed:
+        assistant_content = f"{search_response['nota']} {assistant_content}"
 
     # Enriquecer resultados con imágenes
     try:

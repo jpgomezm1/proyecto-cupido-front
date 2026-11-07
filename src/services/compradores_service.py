@@ -208,7 +208,9 @@ def resolver_inmueble(cur, entrada: str, previa: Optional[Dict[str, Any]] = None
         return {"error_type": "ai_unavailable", "mensaje_error": None}
     if not (f.get("precio") or f.get("zona") or f.get("ciudad")):
         return {"error_type": "datos_insuficientes",
-                "mensaje_error": "Me falta al menos la zona o el precio del inmueble para buscarle compradores."}
+                "mensaje_error": ("Para buscarle compradores pégame el link de tu inmueble (Wasi, Lobbie o Fynder) o su código, "
+                                  "o cuéntamelo así: «apto en Envigado, 3 habitaciones, 450 millones». "
+                                  "Si aún no está publicado, súbelo en Mis inmuebles › Publicar y la red lo ve.")}
     if previa and f.get("zona") == previa.get("zona") and f.get("tipo") == previa.get("tipo"):
         # El mismo inmueble ajustado: conserva de dónde vino (link, foto) y suma el texto nuevo.
         return {"ficha": {**previa, **{k: f.get(k) for k in (

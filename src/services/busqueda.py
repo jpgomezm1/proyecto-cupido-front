@@ -771,10 +771,12 @@ def buscar(texto: str, previo: Optional[Dict[str, Any]] = None, limite: int = 10
         vector = f_vec.result()
     if not pedido and ped.get("cantidad"):  # "solo las 5 mejores"
         limite = ped["cantidad"]
+    # R21: por ahora Fynder trabaja venta (los arriendos están ocultos). Va antes que «no es búsqueda»:
+    # «¿hay apartamentos en arriendo?» no trae zona ni presupuesto y antes recibía la respuesta genérica.
+    if ped.get("negocio") == "arriendo":
+        return {"pedido": ped, "resultados": [], "tipo": "arriendo", "ms": 0}
     if not ped.get("es_busqueda", True):
         return {"pedido": ped, "resultados": [], "tipo": "no_es_busqueda", "ms": 0}
-    if ped.get("negocio") == "arriendo":     # R21: por ahora Fynder trabaja venta (los arriendos están ocultos)
-        return {"pedido": ped, "resultados": [], "tipo": "arriendo", "ms": 0}
     cands = _candidatos(ped, vector)
     ub = _ubicaciones(ped)
     puntuados = [r for r in (_puntuar(p, ped, ub) for p in cands) if r]
@@ -887,6 +889,14 @@ def chips(ped: Dict[str, Any]) -> List[Dict[str, str]]:
     return [c for c in out if c["texto"]]
 
 
+_SENAL_PEDIDO = re.compile(r"\d|\b(apto|apartamento|casa|local|lote|finca|oficina|bodega|habitaci|alcoba|millones)", re.I)
+
+
+def trae_pedido(texto: str) -> bool:
+    """Si el mensaje ya describe lo que se busca (números o un tipo de inmueble)."""
+    return bool(_SENAL_PEDIDO.search(texto or ""))
+
+
 def texto_de_pedido(ped: Dict[str, Any]) -> str:
     """Una frase con el pedido, para el embedding cuando se busca desde un perfil guardado."""
     return ", ".join(c["texto"] for c in chips(ped)) or "inmueble en venta"
@@ -922,14 +932,34 @@ def criterios_legibles(ped: Dict[str, Any]) -> Dict[str, Any]:
     return {k: v for k, v in c.items() if v not in (None, [], "")}
 
 
-def buscar_compat(texto: str, previo: Optional[Dict[str, Any]] = None, limite: int = 10) -> Dict[str, Any]:
+_SOLO_LUGAR = re.compile(r"^[a-záéíóúñü .'-]{3,40}$", re.I)
+
+
+def guia_sin_pedido(texto: str) -> str:
+    """Qué decir cuando el mensaje no trae un pedido: si parece solo un lugar («Alto de Palmas»),
+    se toma como la zona y se pide lo que falta, con un ejemplo listo para copiar."""
+    t = " ".join((texto or "").split()).strip(" ?¿!¡.")
+    if _SOLO_LUGAR.match(t) and len(t.split()) <= 4:
+        return (f"¿Buscas en {t}? Dime qué tipo de inmueble y hasta cuánto, por ejemplo: "
+                f"«apartamento en {t}, 3 habitaciones, hasta 900 millones».")
+    return ("Cuéntame qué busca tu cliente: tipo de inmueble, zona y presupuesto. Por ejemplo: "
+            "«apto en Laureles, 3 habitaciones, hasta 600 millones». "
+            "Si tienes un inmueble y quieres saber quién lo busca, pégame su link.")
+
+
+MENSAJE_ARRIENDO = ("Por ahora Fynder trabaja inmuebles en venta: los arriendos llegan pronto. "
+                    "Si tu cliente también compraría, cuéntame qué busca y su presupuesto.")
+
+
+def buscar_compat(texto: str, previo: Optional[Dict[str, Any]] = None, limite: int = 10,
+                  pedido: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     """
     `buscar` con la respuesta de `PropertySearchAgent.search`: filas completas de
     `propiedades` + match_score / match_reasons (lo que cumple) y `no_cumple`.
     El pedido estructurado va en criteria['pedido_v3'] para el siguiente turno.
     """
     try:
-        r = buscar(texto, previo=previo, limite=limite, reordenar=REORDENAR)
+        r = buscar(texto, previo=previo, limite=limite, reordenar=REORDENAR, pedido=pedido)
     except Exception as e:  # noqa: BLE001 — la IA no pudo leer el pedido
         print(f"[BUSQUEDA-V3] error: {e}")
         return {"success": False, "error_type": "ai_unavailable", "results": [], "total_found": 0,
@@ -940,13 +970,11 @@ def buscar_compat(texto: str, previo: Optional[Dict[str, Any]] = None, limite: i
     criteria = {**criterios_legibles(ped), "pedido_v3": ped, "chips": [c["texto"] for c in chips(ped)]}
     if r["tipo"] == "no_es_busqueda":
         return {"success": True, "results": [], "total_found": 0, "criteria": criteria,
-                "search_type": "no_es_busqueda",
-                "mensaje_usuario": "Cuéntame qué busca tu cliente: tipo de inmueble, zona y presupuesto."}
+                "search_type": "no_es_busqueda", "mensaje_usuario": guia_sin_pedido(texto)}
     if r["tipo"] == "arriendo":
+        print("[BUSQUEDA-V3] pidieron arriendo")   # se cuenta en los logs: ¿cuántos lo piden?
         return {"success": True, "results": [], "total_found": 0, "criteria": criteria,
-                "search_type": "no_es_busqueda",
-                "mensaje_usuario": "Por ahora Fynder trabaja inmuebles en venta: los arriendos llegan pronto. "
-                                   "Si tu cliente también compraría, cuéntame qué busca y su presupuesto."}
+                "search_type": "no_es_busqueda", "mensaje_usuario": MENSAJE_ARRIENDO}
     filas: Dict[Any, Dict[str, Any]] = {}
     ids = [x["id"] for x in r["resultados"]]
     if ids:
