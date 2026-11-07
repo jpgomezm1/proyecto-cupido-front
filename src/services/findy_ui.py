@@ -171,10 +171,12 @@ def programa_compradores(mensaje: str, propiedad: Optional[Dict[str, Any]], comp
         bloques.append(_llamada("Siguientes", ["¿A cuánto lo capto?", "¿Cómo está la zona?"]))
         return _programa(bloques)
     conteos = conteos or {}
+    bien = conteos.get("bien")
     bloques.append(_llamada("Cifras", [
-        {"valor": f"{total}", "etiqueta": "pedidos encajan", "detalle": "en los últimos 4 meses"},
-        {"valor": f"{conteos.get('recientes', 0)}", "etiqueta": "del último mes"},
+        {"valor": f"{bien if bien is not None else total}", "etiqueta": "encajan bien",
+         "detalle": f"de {total} pedidos de los últimos 4 meses"},
         {"valor": f"{conteos.get('perfecto', 0)}", "etiqueta": "encajan perfecto"},
+        {"valor": f"{conteos.get('recientes', 0)}", "etiqueta": "pedidos del último mes"},
     ]))
     bloques += _contexto_compradores(contexto)
     top = [c for c in compradores if c.get("grupo") == "top"]

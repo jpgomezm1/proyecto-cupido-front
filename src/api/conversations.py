@@ -1507,11 +1507,26 @@ def _responder_compradores(db, conversation_id, user_id, user_message, content,
             assistant_content = (f"Con {' y '.join(cambios)}: {total} "
                                  f"{'pedido encaja' if total == 1 else 'pedidos encajan'} ({cambio}).")
         elif lista:
-            assistant_content = (
-                f"Encontré {total} {'pedido que encaja' if total == 1 else 'pedidos que encajan'} "
-                f"con tu {tipo}{' en ' + lugar if lugar else ''}. "
-                f"{_frase_mejor(lista[0])}"
-            )
+            # Semana 1: «Encontré 324 pedidos» tapaba lo útil. Se cuentan los que encajan bien (≥ 75).
+            conteos = res.get('conteos') or {}
+            bien, perfecto = conteos.get('bien') or 0, conteos.get('perfecto') or 0
+            donde = f"con tu {tipo}{' en ' + lugar if lugar else ''}"
+            if perfecto:
+                assistant_content = (
+                    f"{perfecto} {'comprador encaja' if perfecto == 1 else 'compradores encajan'} perfecto {donde}"
+                    + (f" y {bien - perfecto} más encajan bien" if bien > perfecto else "")
+                    + f". Empieza por los primeros: {_frase_mejor(lista[0])[0].lower()}{_frase_mejor(lista[0])[1:]}"
+                )
+            elif bien:
+                assistant_content = (
+                    f"{bien} {'comprador encaja' if bien == 1 else 'compradores encajan'} bien {donde}. "
+                    f"Empieza por los primeros: {_frase_mejor(lista[0])[0].lower()}{_frase_mejor(lista[0])[1:]}"
+                )
+            else:
+                assistant_content = (
+                    f"Ningún pedido encaja del todo con tu {tipo}{' en ' + lugar if lugar else ''}; "
+                    f"te muestro los {min(total, 3)} más cercanos. {_frase_mejor(lista[0])}"
+                )
         else:
             assistant_content = (
                 f"Todavía no hay pedidos activos que encajen con tu {tipo}"

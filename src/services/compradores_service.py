@@ -23,7 +23,7 @@ from src.services.redact import redact_phones
 from src.services.textutils import format_cop, strip_accents
 
 DIAS_PEDIDOS = 120          # ventana de pedidos que se consideran (= vigencia de desbloqueo)
-PUNTAJE_MINIMO = 60
+PUNTAJE_MINIMO = 70          # semana 1: con 60 salían 250+ «pedidos que encajan» y nada sobresalía
 
 # ---------------------------------------------------------------------------
 # Normalización
@@ -263,12 +263,23 @@ def _lista(items: List[str], conj: str = "y", maximo: int = 3) -> str:
     return items[0] if len(items) == 1 else ", ".join(items[:-1]) + f" {conj} {items[-1]}" if items else ""
 
 
-def resumen_pedido(c: Dict[str, Any]) -> str:
+def resumen_pedido(c: Dict[str, Any], presupuesto: Optional[float] = None) -> str:
     """Lo que busca el comprador, normalizado desde sus criterios (nunca el texto del grupo:
-    trae nombres y firmas). «Apartamento en Laureles, Nogal o Belén»."""
+    trae nombres y firmas). «Apartamento en Laureles, Nogal o Belén · 3+ hab · hasta $600 M».
+    Semana 1: sin habitaciones ni presupuesto el agente tenía que preguntarlos uno por uno."""
     tipos = _lista([t.capitalize() for t in c.get("tipos") or []], "o") or "Inmueble"
     lugar = _lista(c.get("zonas") or c.get("ciudades") or [], "o", 4)
-    return f"{tipos} en {lugar}" if lugar else tipos
+    partes = [f"{tipos} en {lugar}" if lugar else tipos]
+    if c.get("habitaciones_min"):
+        partes.append(f"{c['habitaciones_min']}+ hab")
+    if c.get("area_min"):
+        partes.append(f"desde {int(c['area_min'])} m²")
+    pmax = c.get("presupuesto_max") or presupuesto
+    if pmax:
+        pmin = c.get("presupuesto_min")
+        partes.append(f"{_millones(pmin)} a {_millones(pmax)}" if pmin and float(pmin) < float(pmax)
+                      else f"hasta {_millones(pmax)}")
+    return " · ".join(partes)
 
 
 def _municipios_pedidos(c: Dict[str, Any]) -> List[str]:
@@ -698,6 +709,7 @@ def buscar_compradores(cur, ficha: Dict[str, Any], user_id: Optional[int] = None
     candidatos = unicos
     resumen = {"recientes": sum(1 for c in candidatos if _dias(c[1].get("fecha_captura")) <= DIAS_RECIENTE),
                "perfecto": sum(1 for c in candidatos if c[0] >= 90), "todos": len(candidatos),
+               "bien": sum(1 for c in candidatos if c[0] >= 75),
                "vale_la_pena": sum(1 for c in candidatos[TOP:] if _vale_la_pena(c))}
     top = candidatos[:limit]
 
@@ -716,7 +728,7 @@ def buscar_compradores(cur, ficha: Dict[str, Any], user_id: Optional[int] = None
         compradores.append({
             "pedido_id": f["id"],
             # Normalizado desde los criterios; el mensaje original solo con el contacto abierto.
-            "busca": resumen_pedido(crit),
+            "busca": resumen_pedido(crit, pmax),
             "mensaje_original": redact_phones(f["texto_pedido"] or "", cut_signatures=True)
             if f["id"] in vistos else None,
             "score": puntaje,
