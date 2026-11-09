@@ -213,6 +213,113 @@ def radar(limite: int = 8) -> Dict[str, Any]:
     }
 
 
+# ── comparables parecidos (feedback VIP 9-nov: «¿frente a qué me califica caro?») ──
+# El m² de un barrio mezcla aptos de 70 y de 200 m², nuevos y de 30 años. El precio de un aviso se
+# compara solo contra los de su mismo tipo y tamaño parecido, y se dice contra cuáles. Se baja de a
+# un escalón hasta tener al menos MIN_PARECIDOS; si no alcanza, no se califica el precio.
+MIN_PARECIDOS = 5
+RADIO_VECINOS_KM = 1.5
+_PLURAL = {"apartamento": "apartamentos", "apartaestudio": "apartaestudios", "casa": "casas",
+           "casa_campestre": "casas campestres", "finca": "fincas", "lote": "lotes", "local": "locales",
+           "oficina": "oficinas", "consultorio": "consultorios", "bodega": "bodegas", "edificio": "edificios"}
+
+
+def _pool() -> List[Dict[str, Any]]:
+    def cargar():
+        with get_db() as db:
+            filas = fetch_all(db.cursor, f"""
+                SELECT p.id, p.precio, p.titulo, p.codigo_propiedad,
+                       COALESCE(f.tipo, {busqueda._TIPO_ORIGINAL}) AS tipo,
+                       COALESCE(p.area_construida, f.area_m2) AS area,
+                       COALESCE(p.habitaciones, f.habitaciones) AS hab,
+                       COALESCE(p.ano_construccion, f.ano_construccion) AS ano,
+                       pb.barrio_id, COALESCE(f.barrio, p.zona) AS barrio_txt
+                FROM propiedades p
+                LEFT JOIN propiedades_ficha f ON f.propiedad_id = p.id
+                LEFT JOIN propiedad_barrio pb ON pb.propiedad_id = p.id
+                WHERE p.activa AND p.precio > 0 AND NOT COALESCE(p.es_prueba, FALSE)
+                  AND COALESCE(f.negocio, lower(p.tipo_negocio), 'venta') <> 'arriendo'
+            """)
+        out = []
+        for f in filas:
+            if not f["area"] or float(f["area"]) < 20 or not f["tipo"]:
+                continue
+            f["precio"], f["area"] = float(f["precio"]), float(f["area"])
+            f["m2"] = f["precio"] / f["area"]
+            f["clave"] = busqueda._clave(f.pop("barrio_txt", None))
+            out.append(f)
+        return out
+    return _cacheado("pool_parecidos", cargar)
+
+
+def _vecinos(barrio_id: int) -> set:
+    from src.services import barrios_service as bs
+    cat = bs.catalogo()
+    b = cat.barrios.get(barrio_id)
+    if not b or b.get("lat") is None:
+        return {barrio_id}
+    return {barrio_id} | {x["id"] for x in cat.por_municipio.get(b["municipio_clave"], [])
+                          if x.get("lat") is not None and bs._km((b["lat"], b["lng"]), (x["lat"], x["lng"])) <= RADIO_VECINOS_KM}
+
+
+def _rango(v: float, pct: float) -> Tuple[float, float]:
+    return v * (1 - pct), v * (1 + pct)
+
+
+def parecidos(objetivo: Dict[str, Any], pool: Optional[List[Dict[str, Any]]] = None,
+              vecinos=None) -> Optional[Dict[str, Any]]:
+    """Comparables de un inmueble: {mediana_m2, n, criterio, alrededores, ejemplos} o None si no alcanzan.
+    `objetivo`: id, tipo, area, hab, ano, barrio_id, barrio (nombre) y clave (el barrio en texto, para los
+    que no tienen barrio del catálogo: sin vecinos). `pool`/`vecinos` se inyectan en tests."""
+    tipo, area = objetivo.get("tipo"), objetivo.get("area")
+    bid, clave = objetivo.get("barrio_id"), objetivo.get("clave")
+    if not tipo or not area or area < 20 or not (bid or clave):
+        return None
+    pool = _pool() if pool is None else pool
+    vecinos = vecinos or _vecinos
+    hab, ano = objetivo.get("hab"), objetivo.get("ano")
+    en_barrio = (lambda x: x["barrio_id"] == bid) if bid else (lambda x: x.get("clave") == clave)
+    base = [x for x in pool if x["tipo"] == tipo and x["id"] != objetivo.get("id")]
+    cerca = None
+    escalones = []
+    if ano:
+        escalones.append(("barrio", 0.25, True, True))
+    escalones += [("barrio", 0.25, True, False), ("barrio", 0.35, False, False)]
+    if bid:
+        escalones += [("vecinos", 0.25, True, False), ("vecinos", 0.35, False, False)]
+    for donde, pct, con_hab, con_ano in escalones:
+        if con_hab and not hab:
+            continue
+        if donde == "vecinos" and cerca is None:
+            cerca = vecinos(bid)
+        a0, a1 = _rango(area, pct)
+        sel = [x for x in base
+               if (en_barrio(x) if donde == "barrio" else x["barrio_id"] in cerca)
+               and a0 <= x["area"] <= a1
+               and (not con_hab or (x["hab"] is not None and abs(int(x["hab"]) - int(hab)) <= 1))
+               and (not con_ano or (x["ano"] and abs(int(x["ano"]) - int(ano)) <= 10))]
+        if len(sel) >= MIN_PARECIDOS:
+            partes = [f"de {int(round(a0))}–{int(round(a1))} m²"]
+            if con_hab:
+                h = int(hab)
+                partes.append(f"{max(h - 1, 0)}–{h + 1} hab")
+            if con_ano:
+                partes.append(f"construidos entre {int(ano) - 10} y {int(ano) + 10}")
+            lugar = objetivo.get("barrio") or "su barrio"
+            if donde == "vecinos":
+                lugar += " y alrededores"
+            sel.sort(key=lambda x: abs(x["area"] - area))
+            return {
+                "mediana_m2": median(x["m2"] for x in sel), "n": len(sel),
+                "criterio": f"{_PLURAL.get(tipo, tipo)} {', '.join(partes)} en {lugar}",
+                "alrededores": donde == "vecinos",
+                "ejemplos": [{"id": x["id"], "titulo": x.get("titulo"), "codigo": x.get("codigo_propiedad"),
+                              "precio": x["precio"], "area": x["area"], "hab": x["hab"], "precio_m2": round(x["m2"])}
+                             for x in sel[:5]],
+            }
+    return None
+
+
 # ── calidad del aviso ──────────────────────────────────────────────────────
 
 # Sin parqueadero o sin administración es un dato real (0); solo falta si está vacío.
@@ -231,7 +338,14 @@ def calidad(property_id: int, tel10: str) -> Dict[str, Any]:
     with get_db() as db:
         p = mp._salida(mp._cargar(db.cursor, property_id, tel10))
         ficha = fetch_one(db.cursor, "SELECT tipo, barrio FROM propiedades_ficha WHERE propiedad_id = %s", (property_id,))
-        validada = fetch_one(db.cursor, "SELECT fecha_ultima_validacion FROM propiedades WHERE id = %s", (property_id,))
+        validada = fetch_one(db.cursor, """
+            SELECT p.fecha_ultima_validacion, COALESCE(p.ano_construccion, f.ano_construccion) AS ano,
+                   pb.barrio_id, b.nombre AS barrio_nombre
+            FROM propiedades p
+            LEFT JOIN propiedades_ficha f ON f.propiedad_id = p.id
+            LEFT JOIN propiedad_barrio pb ON pb.propiedad_id = p.id
+            LEFT JOIN barrios b ON b.id = pb.barrio_id
+            WHERE p.id = %s""", (property_id,))
 
     checks: List[Dict[str, Any]] = []
 
@@ -260,18 +374,26 @@ def calidad(property_id: int, tel10: str) -> Dict[str, Any]:
     precio_zona = None
     tipo = (ficha or {}).get("tipo")
     barrio = (ficha or {}).get("barrio") or p.get("zona")
-    m = _medianas().get((busqueda._clave(barrio), tipo)) if tipo and barrio else None
-    if m and p.get("precio") and p.get("area_construida"):
+    comp = None
+    if tipo and p.get("precio") and p.get("area_construida"):
+        comp = parecidos({"id": property_id, "tipo": tipo, "area": float(p["area_construida"]),
+                          "hab": p.get("habitaciones"), "ano": (validada or {}).get("ano"),
+                          "barrio_id": (validada or {}).get("barrio_id"), "clave": busqueda._clave(barrio),
+                          "barrio": (validada or {}).get("barrio_nombre") or barrio})
+    if comp:
         ppm = p["precio"] / p["area_construida"]
-        dif = ppm / m[0] - 1
-        precio_zona = {"precio_m2": round(ppm), "mediana_m2_zona": round(m[0]), "comparables": m[1],
-                       "diferencia_pct": round(dif * 100, 1), "zona": barrio}
+        dif = ppm / comp["mediana_m2"] - 1
+        precio_zona = {"precio_m2": round(ppm), "mediana_m2_zona": round(comp["mediana_m2"]), "comparables": comp["n"],
+                       "diferencia_pct": round(dif * 100, 1), "zona": (validada or {}).get("barrio_nombre") or barrio,
+                       "criterio": comp["criterio"], "ejemplos": comp["ejemplos"]}
+        frente = f"{comp['n']} {comp['criterio']}"
         chequeo("precio", 20, dif <= 0.15,
-                "Precio en línea con su zona." if dif >= -0.15 else "Precio por debajo de su zona: es un buen argumento de venta.",
-                f"Está {round(dif * 100)} % por encima del metro típico en {barrio}; puede tardar en moverse.",
+                f"Precio en línea con {frente}." if dif >= -0.15
+                else f"Precio por debajo de {frente}: es un buen argumento de venta.",
+                f"Su metro está {round(dif * 100)} % por encima de {frente}; puede tardar en moverse.",
                 "revisar_precio")
     else:
-        chequeo("precio", 20, True, "Sin suficientes comparables en su zona para evaluar el precio.", "")
+        chequeo("precio", 20, True, "Pocos inmuebles parecidos (mismo tipo y tamaño) en su zona para comparar el precio.", "")
 
     # Que Fynder no haya pasado a revisarlo no es culpa del aviso: se informa, sin restar (feedback VIP 5-nov).
     fv = (validada or {}).get("fecha_ultima_validacion")
