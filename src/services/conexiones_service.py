@@ -213,7 +213,7 @@ def presentar(conexion_id: int) -> bool:
                        presentacion_error = %s, inmueble = %s WHERE id = %s""",
                     (error, error, json.dumps(inmueble) if inmueble else None, conexion_id))
         db.conn.commit()
-    print(f"🤝 Conexión {conexion_id}: " + ("presentada por WhatsApp" if not error else f"sin presentar ({error})"))
+    print(f"[CONEXION] {conexion_id}: " + ("presentada por WhatsApp" if not error else f"sin presentar ({error})"))
     return error is None
 
 
@@ -268,7 +268,7 @@ def respuesta_privada(remitente: str, texto: str) -> Optional[Dict[str, Any]]:
                         else "Entendido, no te volveremos a escribir. ¡Gracias!")
     except WhatsAppSendError as e:
         print(f"⚠️ confirmación de conexión a {tel10[-4:]}: {e}")
-    print(f"🤝 Conexiones {[c['id'] for c in conexiones]}: {estado} por WhatsApp")
+    print(f"[CONEXION] {[c['id'] for c in conexiones]}: {estado} por WhatsApp")
     return {"conexiones": [c["id"] for c in conexiones], "estado": estado}
 
 
