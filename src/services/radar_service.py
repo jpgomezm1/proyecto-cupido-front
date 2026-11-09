@@ -218,7 +218,6 @@ def radar(limite: int = 8) -> Dict[str, Any]:
 # compara solo contra los de su mismo tipo y tamaño parecido, y se dice contra cuáles. Se baja de a
 # un escalón hasta tener al menos MIN_PARECIDOS; si no alcanza, no se califica el precio.
 MIN_PARECIDOS = 5
-RADIO_VECINOS_KM = 1.5
 _PLURAL = {"apartamento": "apartamentos", "apartaestudio": "apartaestudios", "casa": "casas",
            "casa_campestre": "casas campestres", "finca": "fincas", "lote": "lotes", "local": "locales",
            "oficina": "oficinas", "consultorio": "consultorios", "bodega": "bodegas", "edificio": "edificios"}
@@ -254,12 +253,7 @@ def _pool() -> List[Dict[str, Any]]:
 
 def _vecinos(barrio_id: int) -> set:
     from src.services import barrios_service as bs
-    cat = bs.catalogo()
-    b = cat.barrios.get(barrio_id)
-    if not b or b.get("lat") is None:
-        return {barrio_id}
-    return {barrio_id} | {x["id"] for x in cat.por_municipio.get(b["municipio_clave"], [])
-                          if x.get("lat") is not None and bs._km((b["lat"], b["lng"]), (x["lat"], x["lng"])) <= RADIO_VECINOS_KM}
+    return set(bs.alrededores(barrio_id))
 
 
 def _rango(v: float, pct: float) -> Tuple[float, float]:

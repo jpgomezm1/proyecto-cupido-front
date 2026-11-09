@@ -81,3 +81,16 @@ def test_al_ajustar_se_conserva_la_marca():
     nuevo = _ped("Benedictinos", "Loma del Chocho")                 # la IA lo devuelve sin la marca
     b._conservar_cercania(nuevo, previo)
     assert nuevo["ubicaciones"][1].get("por_cercania") and nuevo["entre"] == previo["entre"]
+
+
+def test_alrededores_no_cruza_de_comuna(monkeypatch):
+    """A 1,5 km de Simón Bolívar están Laureles y La Castellana: otro mercado, otra comuna."""
+    def b(i, nombre, lat, lng, comuna, tipo="barrio"):
+        return {**_barrio(i, nombre, lat, lng, tipo=tipo, mun="medellin"), "comuna": comuna}
+    cat = _Cat([b(86, "Simón Bolívar", 6.2530, -75.6010, "12 - La América"),
+                b(87, "Santa Mónica", 6.2540, -75.6040, "12 - La América"),
+                b(88, "La Castellana", 6.2570, -75.5980, "11 - Laureles-Estadio"),
+                b(89, "La América", 6.2500, -75.6100, "12 - La América", tipo="sector"),
+                b(90, "Lejos", 6.2300, -75.6300, "12 - La América")])
+    monkeypatch.setattr(bs, "catalogo", lambda *a, **k: cat)
+    assert bs.alrededores(86) == [86, 87]

@@ -7,24 +7,44 @@ import pytest
 from src.services import valorador_service as vs
 
 
+@pytest.fixture(autouse=True)
+def sin_catalogo():
+    """Los alrededores salen del catálogo de barrios: aquí, el barrio 1 tiene dos vecinos y el 2 ninguno."""
+    from src.services import barrios_service as bs
+    with mock.patch.object(bs, "alrededores", side_effect=lambda bid, *a, **k: [bid, 10, 11] if bid == 1 else [bid]):
+        yield
+
+
 def test_medellin_no_sube_a_todo_el_municipio():
     niveles = vs._niveles({"id": 1, "nombre": "Conquistadores", "comuna": "11 - Laureles-Estadio", "municipio": "Medellín"})
-    assert [n["nivel"] for n in niveles] == ["barrio", "comuna"]
+    assert [n["nivel"] for n in niveles] == ["barrio", "alrededores", "comuna"]
+    assert niveles[1]["params"] == [[1, 10, 11]] and niveles[1]["nombre"] == "Conquistadores y alrededores"
 
 
 def test_otro_municipio_sube_del_barrio_al_municipio():
     niveles = vs._niveles({"id": 2, "nombre": "Zuñiga", "comuna": None, "municipio": "Envigado"})
-    assert [n["nivel"] for n in niveles] == ["barrio", "municipio"]
+    assert [n["nivel"] for n in niveles] == ["barrio", "municipio"]   # sin vecinos, no hay nivel de alrededores
 
 
 def test_rango_usa_el_primer_nivel_con_muestra_suficiente():
-    respuestas = iter([{"muestra": 3, "p25": 1, "p50": 1, "p75": 1},                     # barrio: pocos
+    pocos = {"muestra": 3, "p25": 1, "p50": 1, "p75": 1}
+    respuestas = iter([pocos, pocos,                                   # barrio: ±25 % con hab y ±35 %
+                       pocos, pocos,                                   # alrededores
                        {"muestra": 40, "p25": 6_000_000, "p50": 7_000_000, "p75": 8_000_000}])
     niveles = vs._niveles({"id": 1, "nombre": "B", "comuna": "C", "municipio": "Medellín"})
     with mock.patch.object(vs, "fetch_one", side_effect=lambda *a, **k: next(respuestas)):
         r = vs._rango(None, "Venta", "apartamento", 100, 3, niveles)
     assert r["nivel"] == "comuna" and r["muestra"] == 40
+    assert r["parecidos"] == "de 75–125 m², 2–4 hab"                  # mismo criterio que la calidad del aviso
     assert (r["bajo"], r["medio"], r["alto"]) == (600_000_000, 700_000_000, 800_000_000)
+
+
+def test_si_no_alcanza_con_habitaciones_amplia_el_area():
+    respuestas = iter([{"muestra": 3, "p50": 1}, {"muestra": 9, "p25": 6e6, "p50": 7e6, "p75": 8e6}])
+    niveles = vs._niveles({"id": 2, "nombre": "Zuñiga", "comuna": None, "municipio": "Envigado"})
+    with mock.patch.object(vs, "fetch_one", side_effect=lambda *a, **k: next(respuestas)):
+        r = vs._rango(None, "Venta", "apartamento", 100, 3, niveles)
+    assert r["nivel"] == "barrio" and r["parecidos"] == "de 65–135 m²"
 
 
 def test_sin_comparables_no_inventa_rango():

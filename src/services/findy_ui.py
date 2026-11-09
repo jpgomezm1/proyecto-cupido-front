@@ -235,9 +235,12 @@ def programa_preanalisis(pregunta: str, zona: Optional[str], balance: Optional[D
         cifras = [{"valor": f"{oferta}", "etiqueta": "apartamentos en venta hoy"},
                   {"valor": f"{balance.get('demanda_total', 0)}", "etiqueta": "compradores", "detalle": "últimos 90 días"}]
         if det.get("precio_m2_mediana"):
-            cifras.append({"valor": f"${det['precio_m2_mediana'] / 1e6:.1f} M".replace(".", ","), "etiqueta": "el m² de apartamento"})
+            cifras.append({"valor": f"${det['precio_m2_mediana'] / 1e6:.1f} M".replace(".", ","), "etiqueta": "el m² de apartamento",
+                           "detalle": "todos los tamaños"})
         if det.get("dias_inventario_promedio"):
-            cifras.append({"valor": f"{round(det['dias_inventario_promedio'])} días", "etiqueta": "en venta, en promedio"})
+            # Es cuánto llevan publicados los que siguen en venta, no cuánto tardan en venderse (feedback VIP 9-nov).
+            cifras.append({"valor": f"{round(det['dias_inventario_promedio'])} días", "etiqueta": "llevan publicados",
+                           "detalle": "los que siguen en venta"})
         bloques.append(_llamada("Cifras", cifras))
         espejo = _espejo_precios(zona, rangos or [])
         if espejo:

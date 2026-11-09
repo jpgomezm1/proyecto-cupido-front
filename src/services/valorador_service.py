@@ -10,8 +10,9 @@ autoriza el tratamiento de sus datos (Ley 1581). Desde ahí es un contacto más:
   - Desde la página de un agente: es solo de ese agente y no le cuesta llave.
 
 La estimación son precios de publicación (no de cierre): mediana del precio por m² de los
-inmuebles activos parecidos (mismo tipo, área entre 0,6 y 1,6 veces, habitaciones ±1) en el
-barrio; si hay pocos, en la comuna y luego en el municipio. Sin IA.
+inmuebles activos parecidos (mismo tipo, área ±25 % y habitaciones ±1; si no alcanza, área ±35 %) en el
+barrio; si hay pocos, en sus alrededores (≤ 1,5 km, misma comuna), luego en la comuna o el municipio.
+Mismo criterio que la calidad del aviso (radar_service.parecidos). Sin IA.
 """
 
 import hashlib
@@ -74,8 +75,14 @@ def _niveles(b: Dict[str, Any]) -> List[Dict[str, Any]]:
     """Del más cercano al más amplio: barrio → comuna (Medellín) o municipio (el resto).
     Medellín entero no sirve de referencia (El Poblado y Manrique no se parecen): ahí no
     se sube más allá de la comuna."""
+    from src.services import barrios_service as bs
     niveles = [{"nivel": "barrio", "nombre": b["nombre"], "sql": "pb.barrio_id = %s", "params": [b["id"]],
                 "minimo": MIN_MUESTRA}]
+    # Los mismos alrededores que la calidad del aviso, para que las dos cifras no se contradigan.
+    cerca = bs.alrededores(b["id"])
+    if len(cerca) > 1:
+        niveles.append({"nivel": "alrededores", "nombre": f"{b['nombre']} y alrededores", "sql": "pb.barrio_id = ANY(%s)",
+                        "params": [cerca], "minimo": MIN_MUESTRA})
     if b.get("comuna"):
         niveles.append({"nivel": "comuna", "nombre": b["comuna"], "sql": "b.comuna = %s AND b.municipio = %s",
                         "params": [b["comuna"], b["municipio"]], "minimo": MIN_MUESTRA})
@@ -88,8 +95,10 @@ def _niveles(b: Dict[str, Any]) -> List[Dict[str, Any]]:
 
 def _rango(cur, negocio: str, tipo: str, area: float, hab: Optional[int], niveles: List[Dict[str, Any]]):
     venta = negocio == "Venta"
-    for n in niveles:
-        conds, params = facetas.condiciones(tipo=tipo, habitaciones=hab)
+    # Tamaño parecido, igual que la calidad del aviso: área ±25 % y habitaciones ±1; si no alcanza, área ±35 %.
+    pasos = ([(0.25, hab)] if hab else []) + [(0.35, None)]
+    for n, (pct, h) in ((n, paso) for n in niveles for paso in pasos):
+        conds, params = facetas.condiciones(tipo=tipo, habitaciones=h)
         agg = fetch_one(cur, f"""
             SELECT COUNT(*) AS muestra,
                    percentile_cont(0.25) WITHIN GROUP (ORDER BY p.precio / x.area) AS p25,
@@ -98,12 +107,17 @@ def _rango(cur, negocio: str, tipo: str, area: float, hab: Optional[int], nivele
             FROM propiedades p {facetas.JOIN}
             WHERE p.activa AND p.precio > 0 AND p.tipo_negocio = %s AND x.area BETWEEN %s AND %s
               AND {n['sql']} {''.join(' AND ' + c for c in conds)}
-        """, [negocio, area * 0.6, area * 1.6, *n["params"], *params]) or {}
+        """, [negocio, area * (1 - pct), area * (1 + pct), *n["params"], *params]) or {}
         muestra = int(agg.get("muestra") or 0)
         if muestra >= n["minimo"] and agg.get("p50"):
             p25, p50, p75 = (float(agg[k]) for k in ("p25", "p50", "p75"))
+            partes = [f"de {int(round(area * (1 - pct)))}–{int(round(area * (1 + pct)))} m²"]
+            if h:
+                partes.append(f"{max(int(h) - 1, 0)}–{int(h) + 1} hab")
             return {
                 "nivel": n["nivel"], "zona": n["nombre"], "muestra": muestra,
+                # Contra qué se compara (feedback VIP 9-nov: «comparar manzanas con manzanas»).
+                "parecidos": ", ".join(partes),
                 "m2": round(p50), "bajo": _redondear(p25 * area, venta), "medio": _redondear(p50 * area, venta),
                 "alto": _redondear(p75 * area, venta),
             }

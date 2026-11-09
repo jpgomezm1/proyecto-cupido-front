@@ -444,3 +444,26 @@ def entre(a: Dict[str, Any], b: Dict[str, Any]) -> List[Dict[str, Any]]:
         if len(elegidos) >= ENTRE_MAX:
             break
     return elegidos
+
+
+# ─── Alrededores de un barrio (los usan la calidad del aviso y el valorador) ───
+RADIO_ALREDEDORES_KM = 1.5
+
+
+def alrededores(barrio_id: int, radio_km: float = RADIO_ALREDEDORES_KM) -> List[int]:
+    """El barrio y los que están a `radio_km` o menos, en su misma comuna (Medellín) o municipio.
+    La comuna importa: a 1,5 km de Simón Bolívar están Laureles y La Castellana, que son otro mercado.
+    Sin sectores (agrupan varios barrios)."""
+    cat = catalogo()
+    b = cat.barrios.get(barrio_id)
+    if not b or b.get("lat") is None:
+        return [barrio_id]
+    out = [barrio_id]
+    for x in cat.por_municipio.get(b["municipio_clave"], []):
+        if x["id"] == barrio_id or x.get("lat") is None or x["tipo"] == "sector":
+            continue
+        if b.get("comuna") and x.get("comuna") != b["comuna"]:
+            continue
+        if _km((b["lat"], b["lng"]), (x["lat"], x["lng"])) <= radio_km:
+            out.append(x["id"])
+    return out
