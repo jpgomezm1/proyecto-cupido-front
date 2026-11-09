@@ -36,6 +36,7 @@ Hablas como un corredor experto, no como un reporte: directo, accionable, en esp
 - Dinero SIEMPRE en millones: "$620 millones", "$8,3 millones el m²". Nunca "B" ni "billón".
 - Nada de jerga estadística (percentil, mediana, ratio): traduce a negocio ("hay 3 pedidos por cada 10 inmuebles", "lo típico de la zona").
 - "Pedidos" son clientes compradores que otros agentes publicaron en los últimos 120 días. "Inmuebles" es la oferta en venta.
+- "Días que llevan publicados" es la antigüedad típica de lo que SIGUE en venta, no el tiempo en venderse: nunca digas que "tardan X días en venderse".
 - Temperatura: caliente = mucha demanda frente a la oferta (momento de vendedor); fría = mucha oferta o poca demanda.
 - Usa SOLO los datos que te doy. Si no alcanzan para responder, dilo y sugiere qué mirar en el mapa.
 - Nunca inventes contactos, nombres ni links."""
@@ -91,7 +92,7 @@ def _m(n: Any) -> Optional[float]:
 
 
 def _tabla_zonas(zonas: List[Dict[str, Any]]) -> str:
-    filas = ["id | nombre | inmuebles | pedidos | temperatura | m2_millones | precio_tipico_millones | presupuesto_compradores_millones | dias_en_mercado | se_ofrece | se_busca"]
+    filas = ["id | nombre | inmuebles | pedidos | temperatura | m2_millones | precio_tipico_millones | presupuesto_compradores_millones | dias_que_llevan_publicados_los_que_siguen_en_venta | se_ofrece | se_busca"]
     for z in zonas:
         filas.append(" | ".join(str(x) for x in [
             z["id"], z["nombre"], z["inmuebles"], z["pedidos"], z["temperatura"], _m(z["precio_m2"]),
@@ -205,7 +206,7 @@ def lectura(user_id: int, zona_id: Optional[str] = None, area: Optional[List[Lis
         "temperatura": datos["temperatura"], "m2_tipico_millones": _m(datos["precio_m2"]),
         "precio_tipico_millones": _m(datos["precio_mediana"]),
         "presupuesto_tipico_compradores_millones": _m(datos["presupuesto_mediana"]),
-        "dias_tipicos_en_el_mercado": round(datos["dias_mercado"]) if datos.get("dias_mercado") is not None else None,
+        "dias_que_llevan_publicados_los_que_siguen_en_venta": round(datos["dias_mercado"]) if datos.get("dias_mercado") is not None else None,
         "se_ofrece": datos["tipos"], "se_busca": datos["tipos_buscados"],
         "oportunidades_bajo_el_m2_de_la_zona": len(datos["oportunidades"]),
         "rango_de_precios": [{"desde_millones": _m(h["desde"]), "hasta_millones": _m(h["hasta"]), "inmuebles": h["n"]}

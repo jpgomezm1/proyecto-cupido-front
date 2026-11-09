@@ -12,6 +12,7 @@ Endpoints:
 - POST /api/listings               -> crea el listing.
 - PATCH /api/listings/<id>/precio  -> el agente cambia el precio de un inmueble suyo.
 - GET   /api/listings/<id>          -> el inmueble completo para editarlo (solo su dueño).
+- GET   /api/listings/<id>/a-nombre-de -> tras traerlo por link: propio, de un número suyo anterior u otro.
 - PATCH /api/listings/<id>          -> edita título, descripción, precio, cifras, ubicación y amenidades.
 - POST/PUT/DELETE /api/listings/<id>/fotos[/orden] -> agrega, ordena y quita fotos.
 
@@ -163,6 +164,19 @@ def _respuesta_mp(fn, *args):
 def obtener_listing(property_id: int):
     """El inmueble completo para el editor de Mis propiedades (solo su dueño)."""
     return _respuesta_mp(mp.obtener, property_id)
+
+
+@listings_bp.route("/<int:property_id>/a-nombre-de", methods=["GET"])
+@require_chat_auth
+def a_nombre_de(property_id: int):
+    """Tras traerlo por link: si quedó a su nombre, al de un número suyo anterior o al de otro agente."""
+    from src.services import telefonos_service as tel
+    user = request.chat_user
+    try:
+        return jsonify({"success": True, "data": tel.a_nombre_de(user["id"], _tel10_verificado(user), property_id)})
+    except Exception as e:
+        print(f"[listings] a_nombre_de error ({property_id}): {e}")
+        return jsonify({"success": False, "error": "No se pudo revisar"}), 500
 
 
 @listings_bp.route("/<int:property_id>", methods=["PATCH"])

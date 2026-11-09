@@ -215,6 +215,16 @@ def radar(limite: int = 8) -> Dict[str, Any]:
 
 # ── calidad del aviso ──────────────────────────────────────────────────────
 
+# Sin parqueadero o sin administración es un dato real (0); solo falta si está vacío.
+# Área, habitaciones, baños y estrato en 0 casi siempre son un dato mal cargado.
+_DATOS = (("area_construida", "área", False), ("habitaciones", "habitaciones", False), ("banos", "baños", False),
+          ("parqueaderos", "parqueaderos", True), ("estrato", "estrato", False), ("administracion", "administración", True))
+
+
+def datos_faltantes(p: Dict[str, Any]) -> List[str]:
+    return [et for k, et, cero_vale in _DATOS if (p.get(k) is None if cero_vale else not p.get(k))]
+
+
 def calidad(property_id: int, tel10: str) -> Dict[str, Any]:
     """Puntaje 0-100 de qué tan bien está publicado un inmueble del agente y qué mejorar."""
     from src.services import mis_propiedades_service as mp
@@ -240,9 +250,7 @@ def calidad(property_id: int, tel10: str) -> Dict[str, Any]:
     chequeo("descripcion", 20, len(desc) >= 350, "Descripción completa.",
             f"La descripción tiene {len(desc)} caracteres; una buena cuenta la distribución, el edificio y la zona.",
             "mejorar_descripcion")
-    faltan = [et for k, et in (("area_construida", "área"), ("habitaciones", "habitaciones"), ("banos", "baños"),
-                               ("parqueaderos", "parqueaderos"), ("estrato", "estrato"), ("administracion", "administración"))
-              if not p.get(k)]
+    faltan = datos_faltantes(p)
     chequeo("datos", 15, not faltan, "Datos completos.", "Faltan datos: " + ", ".join(faltan) + ".", "completar_datos")
     amen = (p["amenidades_internas"] or []) + (p["amenidades_externas"] or [])
     chequeo("amenidades", 5, len(amen) >= 4, "Características bien listadas.",
@@ -265,9 +273,12 @@ def calidad(property_id: int, tel10: str) -> Dict[str, Any]:
     else:
         chequeo("precio", 20, True, "Sin suficientes comparables en su zona para evaluar el precio.", "")
 
+    # Que Fynder no haya pasado a revisarlo no es culpa del aviso: se informa, sin restar (feedback VIP 5-nov).
     fv = (validada or {}).get("fecha_ultima_validacion")
-    chequeo("vigente", 5, bool(fv) and (time.time() - fv.timestamp()) < 10 * 86400,
-            "Verificado como publicado esta semana.", "No se ha verificado recientemente que siga publicado.", None)
+    if bool(fv) and (time.time() - fv.timestamp()) < 10 * 86400:
+        chequeo("vigente", 5, True, "Verificado como publicado esta semana.", "")
+    else:
+        chequeo("vigente", 0, True, "Fynder revisa cada semana que siga publicado; este lo revisa en los próximos días.", "")
 
     total = sum(c["peso"] for c in checks)
     puntaje = round(100 * sum(c["peso"] for c in checks if c["ok"]) / total) if total else 0

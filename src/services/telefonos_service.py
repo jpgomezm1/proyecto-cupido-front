@@ -69,8 +69,26 @@ def solicitar(user_id: int, telefono: str) -> Dict[str, Any]:
             INSERT INTO telefonos_anteriores (user_id, telefono_10, inmuebles) VALUES (%s, %s, %s)
             RETURNING id, telefono_10, estado, inmuebles, movidos, created_at, resuelto_at""",
                          (user_id, tel, _inmuebles(cur, tel)))
+        nombre = scalar(cur, "SELECT nombre FROM chat_users WHERE id = %s", (user_id,))
         db.conn.commit()
+    _avisar_equipo(nombre, tel, fila["inmuebles"])
     return fila
+
+
+def _avisar_equipo(nombre: Optional[str], tel: str, inmuebles: int) -> None:
+    """Una solicitud se quedó 5 días sin revisar porque nadie se enteraba (feedback VIP 7-nov, Carolina)."""
+    try:
+        from src.services import correo_service   # aquí: el MCP importa este módulo y no trae la librería de correo
+        quien = nombre or "Un agente"
+        correo_service.enviar(
+            correo_service.buzon_soporte(), f"Número anterior por aprobar: {quien} ({inmuebles} inmuebles)",
+            f"<p>{quien} pidió pasar a su número actual lo que tiene con el número terminado en {tel[-4:]} "
+            f"({inmuebles} inmuebles). Mientras no se apruebe, al traerlos por link le sale que están a nombre de otro número.</p>"
+            f"<p>Apruébalo en Admin › Agentes › Números.</p>",
+            f"{quien} pidió pasar el número terminado en {tel[-4:]} ({inmuebles} inmuebles). Admin › Agentes › Números.",
+            "telefono_anterior")
+    except Exception as e:  # noqa: BLE001  (el aviso no bloquea la solicitud)
+        print(f"[telefonos] aviso al equipo: {e}")
 
 
 def quitar(user_id: int, solicitud_id: int) -> None:
@@ -158,3 +176,23 @@ def numero_activo(telefono: Optional[str]) -> Optional[str]:
     except Exception:  # noqa: BLE001  (si falla, la captura sigue con el número que llegó)
         return None
     return f"+57{_diez(fila['telefono'])}" if fila else None
+
+
+def a_nombre_de(user_id: int, tel10_verificado: str, property_id: int) -> Dict[str, Any]:
+    """Tras traer un inmueble por link: ¿quedó a nombre del agente, de un número suyo anterior o de otro?
+
+    `de`: propio · numero_anterior (con `solicitud`: pendiente | aprobado | None si no lo ha agregado)
+    · otro · sin_verificar. De otro agente no se dice nada más.
+    """
+    if not tel10_verificado:
+        return {"de": "sin_verificar", "solicitud": None}
+    with get_db() as db:
+        cur = db.cursor
+        tel = scalar(cur, f"SELECT {D10.format(c='agente_captador_telefono')} FROM propiedades WHERE id = %s", (property_id,))
+        if not tel:
+            return {"de": "otro", "solicitud": None}
+        if tel == tel10_verificado:
+            return {"de": "propio", "solicitud": None}
+        estado = scalar(cur, """SELECT estado FROM telefonos_anteriores WHERE user_id = %s AND telefono_10 = %s
+                                AND estado <> 'rechazado' ORDER BY created_at DESC LIMIT 1""", (user_id, tel))
+    return {"de": "numero_anterior", "solicitud": estado} if estado else {"de": "otro", "solicitud": None}
