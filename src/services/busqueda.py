@@ -222,10 +222,85 @@ def interpretar(texto: str, previo: Optional[Dict[str, Any]] = None) -> Dict[str
         try:
             p = _validar(_llamar(modelo, mensajes))
             p["_modelo"] = modelo
+            _conservar_cercania(p, previo)
+            try:
+                zonas_entre(texto, p)
+            except Exception as e:  # noqa: BLE001 — sin el catálogo, el pedido queda como lo entendió la IA
+                print(f"[busqueda] zonas entre: {e}")
             return p
         except Exception as e:  # noqa: BLE001 — pasamos al modelo de respaldo
             ultimo_error = e
     raise RuntimeError(f"No pude interpretar el pedido: {ultimo_error}")
+
+
+# «Entre Benedictinos y Las Brujas», «desde Castropol hasta San Lucas»: la IA deja solo los dos
+# extremos; aquí se suman los barrios del medio (feedback VIP 9-nov). Sin IA, con el catálogo.
+_ENTRE = re.compile(r"\b(?:entre|desde)\s+(.{3,60}?)\s+(?:y|e|hasta)\s+(.{3,60})")
+_ARTICULOS = re.compile(r"^(?:el|la|los|las|del|de|barrio|sector|la zona de|zona)\s+")
+
+
+def _texto_lugar(t: str) -> str:
+    t = unicodedata.normalize("NFKD", t or "")
+    return "".join(c for c in t if not unicodedata.combining(c)).lower()
+
+
+def _extremo(palabras: List[str], desde_el_final: bool, municipios: List[str]):
+    """El barrio más largo que nombran las primeras (o las últimas) palabras del tramo."""
+    from src.services import barrios_service as bs
+    for n in range(min(len(palabras), 5), 0, -1):
+        trozo = " ".join(palabras[-n:] if desde_el_final else palabras[:n])
+        trozo = _ARTICULOS.sub("", _ARTICULOS.sub("", trozo))
+        if len(trozo) >= 4 and not trozo.isdigit():
+            b = bs.resolver(trozo, municipios)
+            if b:
+                return b
+    return None
+
+
+def _conservar_cercania(p: Dict[str, Any], previo: Optional[Dict[str, Any]]) -> None:
+    """Al ajustar un pedido, la IA devuelve las zonas sin la marca `por_cercania`: se la devolvemos."""
+    if not previo:
+        return
+    cerca = {_clave(u.get("nombre")) for u in previo.get("ubicaciones") or [] if u.get("por_cercania")}
+    for u in p.get("ubicaciones") or []:
+        if _clave(u.get("nombre")) in cerca:
+            u["por_cercania"] = True
+    if previo.get("entre") and cerca & {_clave(u.get("nombre")) for u in p.get("ubicaciones") or []}:
+        p["entre"] = previo["entre"]
+
+
+def zonas_entre(texto: str, p: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """Si el texto dice «entre A y B», agrega a p["ubicaciones"] los barrios del medio
+    (marcados `por_cercania`) y deja p["entre"] = [A, B]. Devuelve lo que agregó."""
+    from src.services import barrios_service as bs
+    m = _ENTRE.search(_texto_lugar(texto))
+    if not m:
+        return None
+    municipios = [u.get("municipio") for u in p.get("ubicaciones") or [] if u.get("municipio")]
+    corte = re.compile(r"[,.;:\n!?()]")
+    izq = corte.split(m.group(1))[-1].split()
+    der = corte.split(m.group(2))[0].split()
+    a = _extremo(izq, True, municipios)
+    b = _extremo(der, False, municipios)
+    if not a or not b or a["id"] == b["id"]:
+        return None
+    medio = bs.entre(a, b)
+    if not medio:
+        return None
+    ya = {_clave(u.get("nombre")) for u in p.get("ubicaciones") or []}
+    nuevas = []
+    for extremo in (a, b):   # por si la IA no los dejó como ubicaciones
+        if _clave(extremo["nombre"]) not in ya and not any(
+                _clave(extremo["nombre"]).endswith(k) or k.endswith(_clave(extremo["nombre"])) for k in ya if k):
+            p.setdefault("ubicaciones", []).append({"nombre": extremo["nombre"], "municipio": extremo["municipio"]})
+            ya.add(_clave(extremo["nombre"]))
+    for x in medio:
+        if _clave(x["nombre"]) not in ya:
+            p.setdefault("ubicaciones", []).append({"nombre": x["nombre"], "municipio": x["municipio"], "por_cercania": True})
+            ya.add(_clave(x["nombre"]))
+            nuevas.append(x["nombre"])
+    p["entre"] = [a["nombre"], b["nombre"]]
+    return {"entre": p["entre"], "agregadas": nuevas}
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -853,7 +928,8 @@ def chips(ped: Dict[str, Any]) -> List[Dict[str, str]]:
     for t in ped.get("tipos") or []:
         out.append({"tipo": "tipo", "texto": t.replace("_", " ").capitalize()})
     for u in ped.get("ubicaciones") or []:
-        out.append({"tipo": "zona", "texto": u.get("nombre", "")})
+        # «+ Loma del Chocho»: lo sumó Findy por quedar entre las zonas que dijo el agente.
+        out.append({"tipo": "zona", "texto": ("+ " if u.get("por_cercania") else "") + u.get("nombre", "")})
     for x in ped.get("ubicaciones_excluidas") or []:
         out.append({"tipo": "zona", "texto": f"Sin {x}"})
     for x in ped.get("cerca_de") or []:

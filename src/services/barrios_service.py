@@ -392,3 +392,55 @@ def geojson_comunas() -> Dict[str, Any]:
 
 def _json(x: Any) -> str:
     return json.dumps(x, ensure_ascii=False)
+
+
+# ─── «Entre A y B» (feedback VIP 9-nov) ─────────────────────────────────────
+# «Busca ENTRE Benedictinos y Las Brujas» incluye Esmeraldal, Loma del Chocho, El Escobero…: los
+# barrios cuyo centro queda en una elipse con focos en A y B (el desvío permitido crece con la
+# distancia). Se quedan los más pegados a la línea entre los dos, sin sectores (son agrupaciones).
+ENTRE_HOLGURA, ENTRE_PAD_KM, ENTRE_MAX_KM, ENTRE_MAX = 0.15, 0.3, 8.0, 12
+
+
+def resolver(texto: Optional[str], municipios: Iterable[str] = ()) -> Optional[Dict[str, Any]]:
+    """Un nombre de barrio o sector → su fila del catálogo (con centro), probando los municipios dados y luego todos."""
+    cat = catalogo()
+    vistos, orden = set(), []
+    for m in list(municipios) + sorted(cat.por_municipio):
+        k = clave(m)
+        if k not in vistos:
+            vistos.add(k)
+            orden.append(k)
+    for m in orden:
+        r = cat.por_texto(texto, m)
+        if r and r[0] and r[1] >= 0.7:
+            b = cat.barrios.get(r[0])
+            if b and b.get("lat") is not None:
+                return b
+    return None
+
+
+def entre(a: Dict[str, Any], b: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """Barrios entre `a` y `b` (filas del catálogo), del más pegado a la línea al menos; sin `a` ni `b`."""
+    pa, pb = (a["lat"], a["lng"]), (b["lat"], b["lng"])
+    d = _km(pa, pb)
+    if d > ENTRE_MAX_KM:
+        return []
+    tope = d * (1 + ENTRE_HOLGURA) + ENTRE_PAD_KM
+    munis = {a["municipio_clave"], b["municipio_clave"]}
+    nombres = {clave(a["nombre"]), clave(b["nombre"])}
+    out = []
+    for x in catalogo().barrios.values():
+        if x.get("lat") is None or x["tipo"] == "sector" or x["municipio_clave"] not in munis:
+            continue
+        s = _km(pa, (x["lat"], x["lng"])) + _km((x["lat"], x["lng"]), pb)
+        if s <= tope:
+            out.append((s, x))
+    elegidos: List[Dict[str, Any]] = []
+    for _, x in sorted(out, key=lambda t: t[0]):
+        k = clave(x["nombre"])
+        if k not in nombres:
+            nombres.add(k)
+            elegidos.append(x)
+        if len(elegidos) >= ENTRE_MAX:
+            break
+    return elegidos
