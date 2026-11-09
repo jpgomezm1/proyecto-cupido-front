@@ -943,7 +943,15 @@ Mensaje:
 
             # IGNORAR todos los mensajes que NO son de grupos
             if not is_group_message:
-                # Mensaje privado - IGNORAR completamente
+                # Única excepción (migración 082): la respuesta SÍ / NO de quien hizo un pedido al que
+                # Fynder le presentó un colega («Te conectamos»). Todo lo demás privado se ignora.
+                try:
+                    from src.services import conexiones_service
+                    r = conexiones_service.respuesta_privada(sender, message_body)
+                    if r:
+                        return {'status': 'processed', 'reason': 'conexion', **r}
+                except Exception as e:  # noqa: BLE001 — nunca rompe el webhook
+                    print(f"⚠️ [CONEXION] respuesta privada: {e}")
                 return {'status': 'ignored', 'reason': 'private_message_not_allowed'}
 
             # Es mensaje de grupo - verificar que sea un grupo activo en la DB

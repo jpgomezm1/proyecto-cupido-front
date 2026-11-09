@@ -93,7 +93,7 @@ def marca():
 @logros_bp.route('/conexiones', methods=['POST'])
 @require_chat_auth
 def conexion_solicitar():
-    """«Te conectamos · 1 llave» (R20): {pedido_id}. Fynder le pide permiso a quien pidió."""
+    """«Te conectamos · 1 llave» (R20): {pedido_id}. Fynder le escribe ya por WhatsApp a quien pidió (presentación automática, migración 082)."""
     from src.services import conexiones_service as cx
     try:
         return _ok(cx.solicitar(_uid(), int(_json().get('pedido_id') or 0)))
