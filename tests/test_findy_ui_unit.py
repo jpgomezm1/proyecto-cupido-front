@@ -64,7 +64,7 @@ def test_compradores_destacados_y_plegados():
     assert 'Compradores("Empieza por estos 3", [' in p
     assert 'Compradores("Otro que vale la pena", [' in p and p.rstrip().count("true)") == 1
     assert "pedido: 5" not in p                       # el «resto» no se lista, solo se cuenta
-    assert "Te conectamos" in p                        # todos conectar → aviso
+    assert "no se pueden abrir" in p                   # todos «conectar» (vencidos o no contactar) → aviso
     assert "¿Y si lo bajo a $595 M?" in p
     assert 'TuInmueble("Apartamento en Laureles", "$640 millones", ["95 m²", "3 hab"], "Descrito por ti")' in p
 

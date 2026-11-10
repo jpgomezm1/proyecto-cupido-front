@@ -589,7 +589,7 @@ def _tarjetas(ids: List[int]) -> Dict[int, Dict[str, Any]]:
     return salida
 
 
-def _resumen_pedido(p: Dict[str, Any], verificados: set, abiertos: set) -> Dict[str, Any]:
+def _resumen_pedido(p: Dict[str, Any], no_contactar: set, abiertos: set) -> Dict[str, Any]:
     # Solo criterios estructurados: el texto libre puede traer el nombre o la firma de quien pidió
     # (eso se obtiene con una llave), así que no se muestra.
     c = p.get("criterios") or {}
@@ -599,7 +599,8 @@ def _resumen_pedido(p: Dict[str, Any], verificados: set, abiertos: set) -> Dict[
         "presupuesto_max": c.get("presupuesto_max"), "presupuesto_min": c.get("presupuesto_min"),
         "habitaciones_min": c.get("habitaciones_min"), "area_min": c.get("area_min"),
         "exigencias": (c.get("exigencias") or [])[:4],
-        "desbloqueable": p.get("tel10") in verificados, "abierto": p["id"] in abiertos,
+        "desbloqueable": bool(re.fullmatch(r"3\d{9}", p.get("tel10") or "")) and p.get("tel10") not in no_contactar,
+        "abierto": p["id"] in abiertos,
     }
 
 
@@ -625,10 +626,11 @@ def _analizar(puntos: List[Dict[str, Any]], pedidos: List[Dict[str, Any]], user_
         cur = db.cursor
         rec = fetch_all(cur, "SELECT id FROM propiedades WHERE id = ANY(%s) ORDER BY fecha_creacion DESC NULLS LAST LIMIT 8",
                         ([pt["i"] for pt in puntos][:3000],)) if puntos else []
-        verificados = {r["tel10"] for r in fetch_all(cur, """
-            SELECT RIGHT(REGEXP_REPLACE(COALESCE(telefono, ''), '[^0-9]', '', 'g'), 10) AS tel10
-            FROM chat_users WHERE activo AND telefono_verificado AND terminos_aceptados_at IS NOT NULL
-        """)}
+        # Quienes pidieron no ser contactados: el resto de pedidos se abre con una llave (como un inmueble).
+        try:
+            no_contactar = {r["telefono"] for r in fetch_all(cur, "SELECT telefono FROM conexiones_no_contactar")}
+        except Exception:  # noqa: BLE001
+            no_contactar = set()
         abiertos = set()
         if user_id:
             abiertos = {r["ref_id"] for r in fetch_all(cur, """
@@ -640,7 +642,7 @@ def _analizar(puntos: List[Dict[str, Any]], pedidos: List[Dict[str, Any]], user_
         "oportunidades": [tarjetas[i] for i in oport_ids if i in tarjetas],
         "recientes": [tarjetas[i] for i in rec_ids if i in tarjetas],
         "histograma": histograma,
-        "pedidos_lista": [_resumen_pedido(p, verificados, abiertos) for p in pedidos[:20]],
+        "pedidos_lista": [_resumen_pedido(p, no_contactar, abiertos) for p in pedidos[:20]],
     }
 
 

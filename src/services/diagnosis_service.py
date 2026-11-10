@@ -17,6 +17,7 @@ from src.services.db import get_db, fetch_all
 from src.services.textutils import accent_lower_raw, like_param, format_cop
 from src.services.property_service import get_property, find_comparables
 from src.services.market_service import zone_stats, demand_stats
+from src.services.suscripcion_service import sql_pedido_desbloqueable
 
 
 def _percentile_of(values: List[float], target: float) -> Optional[float]:
@@ -55,8 +56,7 @@ def find_buyers_for_property(cur, property_id, dias: int = 120,
         "total_compradores": res["total_found"],
         "nota": "Ordenados por qué tanto encajan (score 0-100, con razones). Para hablar con "
                 "quien hizo un pedido, desbloquea su contacto con ver_contacto_pedido (solo los "
-                "marcados desbloqueable=true). Si no es desbloqueable, Fynder puede conectarte "
-                "con solicitar_visita.",
+                "marcados desbloqueable=true; los demás vencieron o pidieron no ser contactados).",
         "compradores": [{k: c[k] for k in ("pedido_id", "busca", "score", "razones",
                                            "presupuesto_estimado", "presupuesto_legible",
                                            "fecha", "desbloqueable")} for c in res["compradores"]],
@@ -113,14 +113,8 @@ def _find_buyers_heuristica(cur, property_id, dias: int = 120,
         params = params[:-1] + [int(precio), int(precio), limit]
     rows = fetch_all(cur, f"""
         SELECT id, texto_pedido, presupuesto_estimado, fecha_captura, grupo_id, canal,
-               -- Desbloqueable: quien pidió es usuario Fynder activo, verificado y con
-               -- términos aceptados, y el pedido tiene menos de 120 días.
-               (fecha_captura > NOW() - INTERVAL '120 days' AND EXISTS (
-                   SELECT 1 FROM chat_users u
-                   WHERE u.activo AND u.telefono_verificado AND u.terminos_aceptados_at IS NOT NULL
-                     AND RIGHT(REGEXP_REPLACE(COALESCE(u.telefono,''),'[^0-9]','','g'),10)
-                       = RIGHT(REGEXP_REPLACE(COALESCE(pedidos.agente_telefono,''),'[^0-9]','','g'),10)
-               )) AS desbloqueable
+               -- Desbloqueable: la misma regla del cobro (suscripcion_service.sql_pedido_desbloqueable).
+               {sql_pedido_desbloqueable("pedidos.agente_telefono", "fecha_captura", "estado")} AS desbloqueable
         FROM pedidos
         WHERE {where}
         ORDER BY {orden}
@@ -147,8 +141,8 @@ def _find_buyers_heuristica(cur, property_id, dias: int = 120,
         "zona_buscada": term,
         "total_compradores": len(compradores),
         "nota": "Para hablar con quien hizo un pedido, desbloquea su contacto con "
-                "ver_contacto_pedido (solo los marcados desbloqueable=true). Si no es "
-                "desbloqueable, Fynder puede conectarte con solicitar_visita.",
+                "ver_contacto_pedido (solo los marcados desbloqueable=true; los demás vencieron o "
+                "pidieron no ser contactados).",
         "compradores": compradores,
     }
 

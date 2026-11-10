@@ -1,5 +1,7 @@
 """
-«Te conectamos» con llave (migración 068, R20; automático desde la 082).
+«Te conectamos» con llave (migración 068, R20; automático desde la 082). Desde el 9-nov-2026 ya no se piden
+conexiones nuevas: el contacto de un pedido se abre con la llave, como el de un inmueble (suscripcion_service).
+Queda para cerrar las pendientes y para las respuestas SÍ/NO de las que ya se presentaron.
 
 Cuando quien hizo un pedido no está en Fynder, su contacto no se puede abrir con llave (Ley 1581: no
 autorizó que se compartiera). El agente paga 1 llave y Fynder le escribe AL INSTANTE por WhatsApp a quien
@@ -50,6 +52,10 @@ def solicitar(user_id: int, pedido_id: int) -> Dict[str, Any]:
             raise ConexionError("propio", "Ese pedido es tuyo.")
         if _no_contactar(cur, tel[-10:]):
             raise ConexionError("no_contactar", "Quien hizo este pedido pidió no recibir mensajes de Fynder. No se cobra.")
+        # Desde el 9-nov-2026 el contacto de un pedido se abre con la llave, como el de un inmueble: Fynder ya no
+        # le escribe a nadie por el agente. Lo nuevo va por «Ver contacto» (/api/chat/desbloquear, tipo pedido).
+        raise ConexionError("usa_ver_contacto", "Ahora el contacto de quien hizo el pedido se abre directo con tu llave: "
+                                                "toca «Ver contacto». No se cobró nada.")
         ya = fetch_one(cur, """SELECT d.id, d.contacto_telefono, c.estado FROM desbloqueos d
                                LEFT JOIN conexiones c ON c.desbloqueo_id = d.id
                                WHERE d.user_id = %s AND d.tipo = 'pedido' AND d.ref_id = %s AND d.estado = 'vigente'""",
@@ -317,7 +323,7 @@ def _avisar_agente(cur, c: Dict[str, Any], estado: str) -> None:
         return
     if estado == "aceptada":
         asunto = "Te conectamos: ya tienes el contacto"
-        cuerpo = "Quien hizo el pedido aceptó hablar contigo. Su contacto ya está en Guardados › Contactos."
+        cuerpo = "Ya tienes el contacto de quien hizo el pedido. Está en Negocios › Contactos."
     else:
         asunto = "No pudimos conectarte: te devolvimos la llave"
         cuerpo = ("Quien hizo el pedido no aceptó" if estado == "rechazada" else "Quien hizo el pedido no respondió en 48 horas") + \

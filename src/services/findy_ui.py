@@ -187,8 +187,8 @@ def programa_compradores(mensaje: str, propiedad: Optional[Dict[str, Any]], comp
         bloques.append(_llamada("Compradores", "Otro que vale la pena" if len(vale) == 1 else f"Otros {len(vale)} que valen la pena",
                                 [_item_comprador(c) for c in vale], True))
     if all(c.get("accion") == "conectar" for c in top + vale):
-        bloques.append(_llamada("Aviso", "Quienes hicieron estos pedidos todavía no están en Fynder: toca "
-                                         "«Te conectamos»: les escribimos ya por WhatsApp con tu inmueble y tu WhatsApp.", "info"))
+        bloques.append(_llamada("Aviso", "Estos pedidos ya no están vigentes o quienes los hicieron pidieron no ser "
+                                         "contactados: no se pueden abrir.", "info"))
     precio = (propiedad or {}).get("precio")
     sig = []
     if precio:

@@ -439,14 +439,9 @@ def puntuar(ficha: Dict[str, Any], c: Dict[str, Any]) -> Tuple[int, List[Dict[st
 # 3 · Buscar compradores
 # ---------------------------------------------------------------------------
 
-_SQL_DESBLOQUEABLE = f"""
-    (p.fecha_captura > NOW() - INTERVAL '{DIAS_PEDIDOS} days' AND EXISTS (
-        SELECT 1 FROM chat_users u
-        WHERE u.activo AND u.telefono_verificado AND u.terminos_aceptados_at IS NOT NULL
-          AND RIGHT(REGEXP_REPLACE(COALESCE(u.telefono,''),'[^0-9]','','g'),10)
-            = RIGHT(REGEXP_REPLACE(COALESCE(p.agente_telefono,''),'[^0-9]','','g'),10)
-    ))
-"""
+# La misma regla del cobro (suscripcion_service): el contacto del pedido se abre con una llave.
+from src.services.suscripcion_service import sql_pedido_desbloqueable as _regla_pedido
+_SQL_DESBLOQUEABLE = _regla_pedido("p.agente_telefono", "p.fecha_captura", "p.estado")
 
 
 DIAS_RECIENTE = 30

@@ -90,8 +90,9 @@ _INSTRUCTIONS = (
     "inmuebles propios no gastan llave.\n"
     "- Si no le quedan llaves, explica los planes UNA vez, sin presionar (usa "
     "'mi_plan'). Si un contacto no sirve, ofrece 'reportar_contacto_invalido'.\n"
-    "- Si un inmueble no tiene contacto válido o el pedido no es desbloqueable, "
-    "ofrece 'solicitar_visita': el equipo de Fynder coordina por el agente.\n\n"
+    "- Si un inmueble no tiene contacto válido, ofrece 'solicitar_visita': el equipo "
+    "de Fynder coordina por el agente. Un pedido no desbloqueable (vencido o de alguien "
+    "que pidió no ser contactado) no se puede abrir.\n\n"
     "FYNS: usar Fynder desde aquí (su IA) le da Fyns, la divisa de Fynder, unas 5 "
     "veces más que desde la web: +15 por cada día de uso, +75 cada 7 días seguidos, "
     "+40 por subir un inmueble, +300 al conectar su IA. Los Fyns se canjean por "
@@ -501,8 +502,9 @@ def compradores_para_inmueble(entrada: str, limit: int = 10) -> Dict[str, Any]:
     `score` (0-100) con `razones` (zona, presupuesto, habitaciones...).
 
     Cada pedido trae `desbloqueable`: si es true, el contacto de quien lo hizo
-    se obtiene con `ver_contacto_pedido` (usa 1 llave). Si es false, ofrece
-    `solicitar_visita`. Para un inmueble que ya está en Fynder, pásale su código
+    se obtiene con `ver_contacto_pedido` (usa 1 llave), igual que el de un
+    inmueble. Si es false (pedido vencido o quien lo hizo pidió no ser
+    contactado), no se puede abrir. Para un inmueble que ya está en Fynder, pásale su código
     o su link de Fynder.
     """
     from src.services import compradores_service as cs
@@ -866,7 +868,6 @@ def solicitar_visita(codigo: str, cliente_ref: str = None, preguntas: str = None
 
     - `ver_contacto` respondió `sin_contacto` (el inmueble no tiene un contacto
       válido cargado), o
-    - el pedido no es desbloqueable (quien lo hizo aún no es usuario de Fynder), o
     - el agente prefiere explícitamente que Fynder coordine.
 
     Si el agente solo quiere el contacto, usa `ver_contacto`, no esta tool.
@@ -941,8 +942,8 @@ def ver_contacto_pedido(pedido_id: int, confirmar: bool = False) -> Dict[str, An
     Usa 1 llave. Mismo flujo de dos pasos que `ver_contacto`: primero sin
     confirmar (costo y llaves disponibles), luego con `confirmar=true`.
 
-    Si el pedido no es desbloqueable (quien lo hizo aún no es usuario de Fynder),
-    no se cobra: ofrece `solicitar_visita`.
+    Si el pedido no es desbloqueable (venció o quien lo hizo pidió no ser
+    contactado), no se cobra.
     """
     agent = current_agent()
     if not confirmar:

@@ -347,14 +347,26 @@ def _resolver(cur, tipo: str, ref) -> Dict[str, Any]:
     return {"error": "tipo_invalido", "mensaje": "tipo debe ser 'propiedad', 'pedido' o 'valoracion'."}
 
 
+# El contacto de quien publicó un pedido se abre con una llave, igual que el de un inmueble (9-nov-2026,
+# feedback VIP: «que muestre el contacto y ya uno hace la tarea»; antes solo si quien pidió era usuario de
+# Fynder y si no, Fynder le escribía por WhatsApp y había que esperar). Se respeta a quien respondió NO a
+# un mensaje de Fynder: su número no se entrega (conexiones_no_contactar).
+def sql_pedido_desbloqueable(col_tel: str, col_fecha: str, col_estado: Optional[str] = None) -> str:
+    """Fragmento SQL (sin parámetros) con la misma regla que `_evaluar`: pedido vigente, no retirado,
+    con un celular de 10 dígitos que empieza por 3 y que no pidió no ser contactado."""
+    tel = _SQL_PHONE10.format(col=col_tel)
+    return (f"({col_fecha} > NOW() - INTERVAL '{DIAS_VIGENCIA_PEDIDO} days'"
+            + (f" AND COALESCE({col_estado}, '') <> 'retirado'" if col_estado else "")
+            + f" AND {tel} ~ '^3[0-9]{{9}}$'"
+            f" AND NOT EXISTS (SELECT 1 FROM conexiones_no_contactar nc WHERE nc.telefono = {tel}))")
+
+
 def _pedido_desbloqueable(cur, tel10: str) -> bool:
-    """El autor del pedido es usuario Fynder activo, verificado y con términos."""
-    return bool(scalar(cur, f"""
-        SELECT 1 FROM chat_users
-        WHERE activo AND telefono_verificado AND terminos_aceptados_at IS NOT NULL
-          AND {_SQL_PHONE10.format(col='telefono')} = %s
-        LIMIT 1
-    """, (tel10,)))
+    """Quien hizo el pedido no pidió que no lo contactaran."""
+    try:
+        return not scalar(cur, "SELECT 1 FROM conexiones_no_contactar WHERE telefono = %s", (tel10,))
+    except Exception:  # noqa: BLE001 — sin la tabla (migración 082), no hay a quién excluir
+        return True
 
 
 def _es_propio(usuario: Dict[str, Any], tel10: Optional[str]) -> bool:
@@ -452,10 +464,8 @@ def _evaluar(cur, usuario: Dict[str, Any], tipo: str, ref) -> Dict[str, Any]:
                           f"Este pedido tiene más de {DIAS_VIGENCIA_PEDIDO} días; ya no se puede desbloquear.")
         if not _pedido_desbloqueable(cur, tel10):
             return _error("pedido_no_desbloqueable",
-                          "Quien hizo este pedido todavía no es usuario de Fynder, así que su "
-                          "contacto no se puede compartir. No se cobra: Fynder puede conectarte "
-                          "con `solicitar_visita`.",
-                          sugerencia="solicitar_visita")
+                          "Quien hizo este pedido pidió no ser contactado, así que su contacto no se "
+                          "comparte. No se cobra.")
 
     return {"r": r, "existente": existente, "costo": 1, "motivo_gratis": None, "tel10": tel10}
 
