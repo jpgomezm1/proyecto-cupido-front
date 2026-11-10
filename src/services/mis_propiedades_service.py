@@ -123,8 +123,13 @@ def _cargar(cur, property_id: int, tel10: str, bloquear: bool = False) -> Dict[s
 
 
 def obtener(property_id: int, tel10: str) -> Dict[str, Any]:
+    from src.services import texto_dueno
     with get_db() as db:
-        return _salida(_cargar(db.cursor, property_id, tel10))
+        out = _salida(_cargar(db.cursor, property_id, tel10))
+        o = texto_dueno.textos_portal(db.cursor, [property_id]).get(int(property_id)) or {}
+    # El texto del portal: lo ven el dueño y sus clientes; los demás agentes, el de Fynder (texto_dueno).
+    out["titulo_portal"], out["descripcion_portal"] = o.get("titulo"), o.get("descripcion")
+    return out
 
 
 def validar(cambios: Dict[str, Any]) -> Dict[str, Any]:

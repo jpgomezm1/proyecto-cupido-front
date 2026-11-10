@@ -449,6 +449,20 @@ def get_properties():
         page = (offset // limit) + 1 if limit > 0 else 1
 
         _con_cambios_precio(properties_list)
+        if owner_phone and not es_admin():
+            # Mis inmuebles: el texto del portal (lo prefiere el dueño) y la firma para que sus clientes
+            # lo vean en el link que les manda (texto_dueno). Los demás agentes ven el de Fynder.
+            try:
+                from src.services import texto_dueno
+                u = usuario_chat()
+                originales = texto_dueno.textos_portal(db.cursor, [x.get('id') for x in properties_list])
+                for x in properties_list:
+                    o = originales.get(x.get('id')) or {}
+                    x['titulo_portal'], x['descripcion_portal'] = o.get('titulo'), o.get('descripcion')
+                    if u and x.get('id'):
+                        x['firma_cliente'] = texto_dueno.firma(x['id'], u['id'])
+            except Exception as e:  # noqa: BLE001 — sin esto, igual sale la lista
+                print(f"[properties] texto del portal: {e}")
         return jsonify({
             'success': True,
             'data': _salida(properties_list),
@@ -609,6 +623,16 @@ def get_property_by_slug(slug: str):
 
         _con_cambios_precio([prop_dict])
         salida = _salida([prop_dict])[0]
+        # Link que mandó el dueño a su cliente (?a=<su id>&w=<firma>): con su texto del portal.
+        if request.args.get('w') and request.args.get('a') and prop_dict.get('id'):
+            from src.services import texto_dueno
+            try:
+                if texto_dueno.dueno_comparte(db.cursor, prop_dict['id'], request.args['a'], request.args['w']):
+                    o = texto_dueno.textos_portal(db.cursor, [prop_dict['id']]).get(int(prop_dict['id'])) or {}
+                    salida['title'] = o.get('titulo') or salida.get('title')
+                    salida['description'] = o.get('descripcion') or salida.get('description')
+            except Exception as e:  # noqa: BLE001 — si falla, el texto de Fynder
+                print(f"[properties] texto del dueño: {e}")
         # El mismo inmueble publicado por otros agentes (duplicados_service): solo para agentes con
         # sesión, nunca en la página que ve el cliente. Sin contacto: id, precio y título.
         if usuario_chat() and prop_dict.get('id'):
