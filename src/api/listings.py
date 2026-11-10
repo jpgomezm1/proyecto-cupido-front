@@ -166,6 +166,13 @@ def obtener_listing(property_id: int):
     return _respuesta_mp(mp.obtener, property_id)
 
 
+@listings_bp.route("/<int:property_id>/no-es-mio", methods=["POST"])
+@require_chat_auth
+def no_es_mio(property_id: int):
+    """Suelta un aviso que no es suyo: pasa al asesor que lo publica en el portal."""
+    return _respuesta_mp(mp.no_es_mio, property_id)
+
+
 @listings_bp.route("/<int:property_id>/a-nombre-de", methods=["GET"])
 @require_chat_auth
 def a_nombre_de(property_id: int):

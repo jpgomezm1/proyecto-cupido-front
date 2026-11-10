@@ -360,7 +360,21 @@ class CupidoManager:
             propiedad_data['mensaje_original_grupo'] = mensaje_completo
             propiedad_data['origen'] = 'Wasi_Captado'
             propiedad_data['grupo_origen'] = grupo_id or self.grupo_cupido_id
-            propiedad_data['contacto_responsable'] = agente_telefono
+            propiedad_data['contacto_responsable'] = agente_telefono   # quien lo compartió
+            # Si la ficha de Wasi es de otro asesor, el aviso es suyo (dueno_aviso, 10-nov-2026).
+            try:
+                from src.services import dueno_aviso
+                from src.services.db import get_db as _get_db_srv
+                with _get_db_srv() as _db:
+                    nombres = dueno_aviso.nombres_de(_db.cursor, agente_telefono) + [nombre_agente]
+                dueno = dueno_aviso.dueno_por_portal(agente_telefono, propiedad_data.get('telefono'),
+                                                     propiedad_data.get('asesor'), propiedad_data.get('inmobiliaria'),
+                                                     nombres)
+                if dueno:
+                    propiedad_data['agente_captador_telefono'] = dueno
+                    print(f"   [OK] El aviso es del asesor de Wasi (…{dueno[-4:]}); lo compartió …{(agente_telefono or '')[-4:]}")
+            except Exception as e:  # noqa: BLE001 — nunca tumbar la captura
+                print(f"   [WARN] dueno_aviso: {e}")
             self._numeros_activos(propiedad_data)
 
             print(f"   [OK] Telefono del agente captador guardado: {agente_telefono}")

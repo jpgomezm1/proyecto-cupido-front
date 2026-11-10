@@ -254,3 +254,27 @@ def quitar_foto(property_id: int, tel10: str, url: str) -> Dict[str, Any]:
         if url not in actuales:
             raise EdicionError("Esa foto ya no está en el inmueble.")
         return _guardar_fotos(db, property_id, tel10, [u for u in actuales if u != url])
+
+
+def no_es_mio(property_id: int, tel10: str) -> Dict[str, Any]:
+    """«No es mío»: el agente suelta un aviso que le quedó por compartirlo en un grupo (Luz, 10-nov-2026).
+    Pasa al asesor que publica la ficha en el portal; si no hay otro número a quién pasarlo, no se toca."""
+    from src.services.dueno_aviso import tel10 as _t10
+    if not tel10:
+        raise EdicionError("Verifica tu celular primero.", status=403)
+    with get_db() as db:
+        cur = db.cursor
+        row = fetch_one(cur, f"""SELECT id, origen, telefono FROM propiedades
+                                 WHERE id = %s AND {_ES_DUENO} FOR UPDATE""", (property_id, tel10))
+        if not row:
+            raise EdicionError("Ese inmueble no está a tu nombre.", status=404)
+        portal = _t10(row.get("telefono"))
+        if not (row.get("origen") or "").endswith("_Captado") or not portal.startswith("3") or len(portal) != 10 \
+                or portal == tel10:
+            raise EdicionError("No encontramos a quién pasarlo: en el portal sale tu número. "
+                               "Escríbenos desde Ayuda y lo revisamos.", status=409)
+        cur.execute("SET LOCAL fynder.sin_fecha = '1'")
+        cur.execute("UPDATE propiedades SET agente_captador_telefono = %s WHERE id = %s", ("+57" + portal, property_id))
+        db.conn.commit()
+    print(f"[mis_propiedades] no_es_mio: {property_id} de …{tel10[-4:]} a …{portal[-4:]}")
+    return {"ok": True, "pasado_a": "…" + portal[-4:]}
