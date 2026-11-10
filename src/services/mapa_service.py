@@ -213,8 +213,10 @@ def _hex_poligono(q: int, r: int) -> List[List[float]]:
 _SQL_INMUEBLES = """
     SELECT p.id, p.zona, p.latitud::float AS lat, p.longitud::float AS lng, p.precio, p.precio_m2,
            p.area_construida, p.habitaciones, p.tipo_propiedad, p.fecha_creacion,
+           p.parqueaderos, COALESCE(p.ano_construccion, f.ano_construccion) AS ano,
            b.comuna AS cat_comuna, COALESCE(b.municipio, pb.municipio) AS cat_municipio, b.tipo AS cat_tipo
     FROM propiedades p
+    LEFT JOIN propiedades_ficha f ON f.propiedad_id = p.id
     LEFT JOIN propiedad_barrio pb ON pb.propiedad_id = p.id
     LEFT JOIN barrios b ON b.id = pb.barrio_id
     WHERE p.activa AND NOT p.es_prueba AND COALESCE(p.tipo_negocio, 'Venta') ILIKE 'venta'
@@ -408,7 +410,10 @@ def _construir() -> Dict[str, Any]:
         puntos.append({"i": p["id"], "x": round(p["lng"], 6), "y": round(p["lat"], 6),
                        "p": float(p["precio"]) if p.get("precio") else None, "m": pm2, "v": vs,
                        "t": (p.get("tipo_propiedad") or "").strip().title() or None, "h": p.get("habitaciones"),
-                       "z": p.get("_zona")})
+                       "z": p.get("_zona"),
+                       # Para filtrar las cifras de las zonas en el mapa (feedback VIP 9-nov: «manzanas con manzanas»)
+                       "s": round(float(p["area_construida"]), 1) if p.get("area_construida") else None,
+                       "g": p.get("parqueaderos"), "an": p.get("ano"), "d": _dias(p.get("fecha_creacion"))})
         celda = celdas[_hex_de(p["lng"], p["lat"])]
         celda["inm"].append(p)
         if p.get("_zona"):
@@ -425,6 +430,7 @@ def _construir() -> Dict[str, Any]:
         pd = _padre(z["_inm"])
         z["padre"] = pd
         z["comuna"] = pd["nombre"] if pd else None          # «San Lucas · El Poblado»
+        z["padre_id"] = pd["id"] if pd else None
         z["sector"] = bool(pd and pd["sector"])              # «El Poblado» sin barrio exacto
     grupos = _grupos(zonas, demanda)
     for z in zonas.values():
@@ -432,8 +438,17 @@ def _construir() -> Dict[str, Any]:
         z.pop("padre", None)
     lista = sorted(zonas.values(), key=lambda z: -(z["inmuebles"] + z["pedidos"] * 3))
     miembros = {g["id"]: g.pop("_miembros") for g in grupos}
+    demanda_compacta = []
+    for ped in pedidos:
+        if not ped.get("_zonas"):
+            continue
+        c = ped.get("criterios") or {}
+        demanda_compacta.append({"z": ped["_zonas"], "t": [str(t).lower() for t in c.get("tipos") or []],
+                                 "h": c.get("habitaciones_min"), "a": c.get("area_min"), "g": c.get("parqueaderos_min"),
+                                 "pmax": c.get("presupuesto_max"), "pmin": c.get("presupuesto_min")})
     return {"zonas": lista, "por_id": {z["id"]: z for z in lista}, "puntos": puntos,
             "comunas": grupos, "comunas_por_id": {g["id"]: g for g in grupos}, "miembros": miembros,
+            "demanda": demanda_compacta,
             "puntos_por_id": {pt["i"]: pt for pt in puntos}, "hexagonos": hexagonos,
             "pedidos": pedidos, "umbral": (t1, t2),
             "totales": {"inmuebles": len(inmuebles), "pedidos": len(pedidos), "zonas": len(lista)},
@@ -480,7 +495,7 @@ def _datos() -> Dict[str, Any]:
 def capas() -> Dict[str, Any]:
     """Todo lo agregado de una vez: zonas (con forma), hexágonos y puntos del inventario."""
     d = _datos()
-    return {"zonas": d["zonas"], "comunas": d["comunas"], "hexagonos": d["hexagonos"], "puntos": d["puntos"],
+    return {"zonas": d["zonas"], "comunas": d["comunas"], "demanda": d["demanda"], "hexagonos": d["hexagonos"], "puntos": d["puntos"],
             "totales": d["totales"], "generado": d["generado"]}
 
 
