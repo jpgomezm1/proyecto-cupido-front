@@ -345,7 +345,7 @@ def _whatsapp_al_agente(cur, c: Dict[str, Any], u: Dict[str, Any]) -> None:
     quien = pe.get("agente_nombre") or "Quien hizo el pedido"
     try:
         enviar_whatsapp(u["telefono"], f"🤝 *{quien}* aceptó hablar contigo por su pedido.\n\n"
-                                       f"Su WhatsApp: https://wa.me/57{tel}\n\nTambién quedó en Fynder › Guardados › Contactos.")
+                                       f"Su WhatsApp: https://wa.me/57{tel}\n\nTambién quedó en Fynder › Negocios › Contactos.")
     except WhatsAppSendError as e:
         print(f"⚠️ WhatsApp al agente, conexión {c['id']}: {e}")
 
