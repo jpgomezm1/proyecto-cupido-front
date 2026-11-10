@@ -288,7 +288,10 @@ def _padre(inm: List[dict]) -> Optional[Dict[str, Any]]:
 def _forma_grupo(lat: float, lng: float, puntos: List[Tuple[float, float]]) -> List[List[float]]:
     """Envolvente de todos los puntos de una comuna o municipio (sin el recorte de 2 km de las zonas)."""
     cx, cy = _a_m(lng, lat)
-    pm = [_a_m(x, y) for x, y in puntos if _km((lat, lng), (y, x)) <= RADIO_FORMA_GRUPO_KM]
+    # Sin los puntos lejanos: avisos mal geolocalizados estiraban Envigado hasta 12 km sobre Medellín.
+    dist = sorted(_km((lat, lng), (y, x)) for x, y in puntos)
+    radio = min(RADIO_FORMA_GRUPO_KM, dist[int(len(dist) * 0.8)] * 1.2) if dist else RADIO_FORMA_GRUPO_KM
+    pm = [_a_m(x, y) for x, y in puntos if _km((lat, lng), (y, x)) <= radio]
     hull = _envolvente(pm)
     if len(hull) < 3:
         return _forma_zona(lat, lng, puntos)
