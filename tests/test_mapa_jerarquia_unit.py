@@ -49,3 +49,21 @@ def test_grupos_suman_sus_zonas_sin_repetir_pedidos(sin_poligonos):
     assert g["id"] == "c:14 - El Poblado" and g["inmuebles"] == 8 and g["pedidos"] == 2   # el pedido 7 cuenta una vez
     assert g["barrios"] == ["San Lucas", "Castropol"] and g["poligono"][0] == [-75.57, 6.20]   # polígono oficial
     assert set(g["_miembros"]) == {"san lucas", "castropol"} and g["temperatura"] in ("caliente", "tibia", "fria")
+
+
+def test_tiempo_de_salida_solo_con_muestra_suficiente():
+    from datetime import datetime, timezone
+    assert ms._dias_entre(datetime(2026, 6, 1), datetime(2026, 11, 1, tzinfo=timezone.utc)) == 153   # mezcla con y sin zona horaria
+    assert ms._dias_entre(None, datetime(2026, 11, 1)) is None
+    assert ms._tiempo_salida([100, 120, 140, 160]) == {"salidas": 4, "dias_salida": None}            # menos de 5: no se dice
+    assert ms._tiempo_salida([100, 120, 140, 160, 300]) == {"salidas": 5, "dias_salida": 140}
+
+
+def test_grupos_suman_las_salidas(sin_poligonos):
+    pd = {"id": "c:14 - El Poblado", "nombre": "El Poblado", "nivel": "comuna", "sector": False}
+    zonas = {
+        "a": {"id": "a", "nombre": "A", "inmuebles": 4, "_inm": [_inm(i) for i in range(4)], "padre": pd, "_salidas": [90, 100, 110]},
+        "b": {"id": "b", "nombre": "B", "inmuebles": 4, "_inm": [_inm(i) for i in range(4, 8)], "padre": pd, "_salidas": [200, 210]},
+    }
+    g = ms._grupos(zonas, {})[0]
+    assert g["salidas"] == 5 and g["dias_salida"] == 110

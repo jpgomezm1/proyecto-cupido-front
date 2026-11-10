@@ -48,6 +48,12 @@ RADIO_FORMA_KM = 2.0
 BUFFER_FORMA_M = 140
 HEX_M = 420  # radio del hexágono (centro → vértice)
 TTL_CACHE = 600
+# Tiempo hasta salir (feedback VIP 9-nov: «¿cómo calcula los días en el mercado?»). Solo salidas con fecha
+# confiable: el validador lo vio vivo en los 14 días antes de verlo muerto (la primera pasada de octubre
+# encontró avisos muertos hace meses y su «salida» sería la fecha de la revisión).
+DIAS_SALIDAS = 365
+VENTANA_SALIDA_DIAS = 14
+MIN_SALIDAS_ZONA = 5
 MAX_VERTICES_AREA = 200
 
 _ALIAS = {
@@ -224,6 +230,30 @@ _SQL_INMUEBLES = """
 """
 
 
+_SQL_SALIDAS = f"""
+    WITH s AS (SELECT propiedad_id, MIN(created_at) AS salida_at FROM verificaciones_disponibilidad
+               WHERE veredicto = 'muerto' AND created_at > NOW() - INTERVAL '{DIAS_SALIDAS} days' GROUP BY 1)
+    SELECT p.id, p.zona, p.latitud::float AS lat, p.longitud::float AS lng, p.fecha_creacion, s.salida_at
+    FROM s JOIN propiedades p ON p.id = s.propiedad_id
+    WHERE NOT p.activa AND NOT p.es_prueba AND COALESCE(p.tipo_negocio, 'Venta') ILIKE 'venta'
+      AND p.fecha_creacion IS NOT NULL
+      AND EXISTS (SELECT 1 FROM verificaciones_disponibilidad v WHERE v.propiedad_id = p.id AND v.veredicto = 'vivo'
+                  AND v.created_at < s.salida_at AND v.created_at >= s.salida_at - INTERVAL '{VENTANA_SALIDA_DIAS} days')
+"""
+
+
+def _dias_entre(desde: Any, hasta: Any) -> Optional[int]:
+    if not desde or not hasta:
+        return None
+    a = desde if desde.tzinfo else desde.replace(tzinfo=timezone.utc)
+    b = hasta if hasta.tzinfo else hasta.replace(tzinfo=timezone.utc)
+    return max(0, (b - a).days)
+
+
+def _tiempo_salida(dias: List[int]) -> Dict[str, Any]:
+    return {"salidas": len(dias), "dias_salida": round(statistics.median(dias)) if len(dias) >= MIN_SALIDAS_ZONA else None}
+
+
 # ── Jerarquía (feedback VIP 9-nov: el ranking comparaba «El Poblado» con San Lucas y La Tomatera) ──
 # Cada zona del mapa dice a qué comuna (Medellín) o municipio pertenece, según el barrio del catálogo
 # de la mayoría de sus inmuebles. Las zonas que son un sector entero («El Poblado», «Laureles»: avisos
@@ -316,6 +346,7 @@ def _grupos(zonas: Dict[str, Dict[str, Any]], demanda: Dict[str, List[dict]]) ->
              "barrios": [zonas[k]["nombre"] for k in sorted(ks, key=lambda k: -zonas[k]["inmuebles"])][:12],
              "_miembros": ks}
         g.update(_estadisticas(inm, peds))
+        g.update(_tiempo_salida([d for k in ks for d in zonas[k].get("_salidas", [])]))
         g["poligono"] = oficiales.get(valor) or _forma_grupo(lat, lng, [(p["lng"], p["lat"]) for p in inm])
         grupos.append(g)
     con_demanda = sorted(g["ratio"] for g in grupos if g["pedidos"] > 0)
@@ -331,6 +362,11 @@ def _construir() -> Dict[str, Any]:
     with get_db() as db:
         cur = db.cursor
         inmuebles = fetch_all(cur, _SQL_INMUEBLES, (s, n, w, e))
+        try:
+            salidas = fetch_all(cur, _SQL_SALIDAS)
+        except Exception as ex:  # noqa: BLE001 — sin el historial del validador, el mapa sale igual
+            print(f"[mapa] salidas: {ex}")
+            salidas = []
         pedidos = fetch_all(cur, f"""
             SELECT id, criterios, fecha_captura,
                    RIGHT(REGEXP_REPLACE(COALESCE(agente_telefono, ''), '[^0-9]', '', 'g'), 10) AS tel10
@@ -426,6 +462,20 @@ def _construir() -> Dict[str, Any]:
                           "precio_m2": _mediana(_pm2_valido(p.get("precio_m2")) for p in c["inm"]),
                           "demanda": round(dem, 1), "ratio": round(dem / max(1, len(c["inm"])), 3)})
 
+    # 6b. Salidas (avisos que el validador vio morir) a su zona, igual que el inventario
+    for z in zonas.values():
+        z["_salidas"] = []
+    for p in salidas:
+        k = _norm(p.get("zona"))
+        if k not in zonas and p.get("lat") and p.get("lng"):
+            cerca = min(((kk, _km(cc, (p["lat"], p["lng"]))) for kk, cc in centros), key=lambda x: x[1], default=(None, 99))
+            k = cerca[0] if cerca[1] <= RADIO_ASIGNACION_KM else None
+        d = _dias_entre(p.get("fecha_creacion"), p.get("salida_at"))
+        if k in zonas and d is not None:
+            zonas[k]["_salidas"].append(d)
+    for z in zonas.values():
+        z.update(_tiempo_salida(z["_salidas"]))
+
     for z in zonas.values():
         pd = _padre(z["_inm"])
         z["padre"] = pd
@@ -435,6 +485,7 @@ def _construir() -> Dict[str, Any]:
     grupos = _grupos(zonas, demanda)
     for z in zonas.values():
         z.pop("_inm")
+        z.pop("_salidas", None)
         z.pop("padre", None)
     lista = sorted(zonas.values(), key=lambda z: -(z["inmuebles"] + z["pedidos"] * 3))
     miembros = {g["id"]: g.pop("_miembros") for g in grupos}
