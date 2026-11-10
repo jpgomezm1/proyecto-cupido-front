@@ -211,12 +211,117 @@ def _hex_poligono(q: int, r: int) -> List[List[float]]:
 # ---------------------------------------------------------------------------
 
 _SQL_INMUEBLES = """
-    SELECT id, zona, latitud::float AS lat, longitud::float AS lng, precio, precio_m2,
-           area_construida, habitaciones, tipo_propiedad, fecha_creacion
-    FROM propiedades
-    WHERE activa AND NOT es_prueba AND COALESCE(tipo_negocio, 'Venta') ILIKE 'venta'
-      AND latitud BETWEEN %s AND %s AND longitud BETWEEN %s AND %s
+    SELECT p.id, p.zona, p.latitud::float AS lat, p.longitud::float AS lng, p.precio, p.precio_m2,
+           p.area_construida, p.habitaciones, p.tipo_propiedad, p.fecha_creacion,
+           b.comuna AS cat_comuna, COALESCE(b.municipio, pb.municipio) AS cat_municipio, b.tipo AS cat_tipo
+    FROM propiedades p
+    LEFT JOIN propiedad_barrio pb ON pb.propiedad_id = p.id
+    LEFT JOIN barrios b ON b.id = pb.barrio_id
+    WHERE p.activa AND NOT p.es_prueba AND COALESCE(p.tipo_negocio, 'Venta') ILIKE 'venta'
+      AND p.latitud BETWEEN %s AND %s AND p.longitud BETWEEN %s AND %s
 """
+
+
+# ── Jerarquía (feedback VIP 9-nov: el ranking comparaba «El Poblado» con San Lucas y La Tomatera) ──
+# Cada zona del mapa dice a qué comuna (Medellín) o municipio pertenece, según el barrio del catálogo
+# de la mayoría de sus inmuebles. Las zonas que son un sector entero («El Poblado», «Laureles»: avisos
+# que no dijeron su barrio exacto) se marcan como `sector`. Y hay un segundo nivel: comunas y municipios.
+RADIO_FORMA_GRUPO_KM = 8.0
+
+
+def _sin_numero(comuna: str) -> str:
+    """«14 - El Poblado» → «El Poblado»."""
+    return re.sub(r"^\s*\d+\s*-\s*", "", comuna or "").strip() or comuna
+
+
+def _padre(inm: List[dict]) -> Optional[Dict[str, Any]]:
+    votos: Counter = Counter()
+    sector = 0
+    for p in inm:
+        if p.get("cat_comuna") and p.get("cat_municipio") == "Medellín":
+            votos[("c", p["cat_comuna"])] += 1
+        elif p.get("cat_municipio"):
+            votos[("m", p["cat_municipio"])] += 1
+        sector += p.get("cat_tipo") == "sector"
+    if not votos:
+        return None
+    (nivel, valor), n = votos.most_common(1)[0]
+    if n < max(2, len(inm) * 0.4):
+        return None
+    nombre = _sin_numero(valor) if nivel == "c" else valor
+    return {"id": f"{nivel}:{valor}", "nombre": nombre, "nivel": "comuna" if nivel == "c" else "municipio",
+            "sector": sector >= len(inm) * 0.5}
+
+
+def _forma_grupo(lat: float, lng: float, puntos: List[Tuple[float, float]]) -> List[List[float]]:
+    """Envolvente de todos los puntos de una comuna o municipio (sin el recorte de 2 km de las zonas)."""
+    cx, cy = _a_m(lng, lat)
+    pm = [_a_m(x, y) for x, y in puntos if _km((lat, lng), (y, x)) <= RADIO_FORMA_GRUPO_KM]
+    hull = _envolvente(pm)
+    if len(hull) < 3:
+        return _forma_zona(lat, lng, puntos)
+    anillo = []
+    for x, y in hull:
+        dx, dy = x - cx, y - cy
+        d = math.hypot(dx, dy) or 1.0
+        anillo.append((x + dx / d * BUFFER_FORMA_M, y + dy / d * BUFFER_FORMA_M))
+    coords = [_a_geo(x, y) for x, y in anillo]
+    return coords + [coords[0]]
+
+
+def _poligonos_comunas() -> Dict[str, List[List[float]]]:
+    """Límites oficiales de las comunas de Medellín (OpenStreetMap), anillo exterior."""
+    try:
+        with get_db() as db:
+            filas = fetch_all(db.cursor, "SELECT nombre, geojson FROM comunas")
+    except Exception:  # noqa: BLE001 — sin la tabla, la forma sale de los puntos
+        return {}
+    out = {}
+    for f in filas:
+        g = f.get("geojson") or {}
+        coords = g.get("coordinates") or []
+        if g.get("type") == "Polygon" and coords:
+            out[f["nombre"]] = coords[0]
+        elif g.get("type") == "MultiPolygon" and coords:
+            out[f["nombre"]] = max((c[0] for c in coords if c), key=len)
+    return out
+
+
+def _grupos(zonas: Dict[str, Dict[str, Any]], demanda: Dict[str, List[dict]]) -> List[Dict[str, Any]]:
+    """Comunas y municipios: suman los inmuebles y los pedidos de sus zonas."""
+    miembros: Dict[str, List[str]] = defaultdict(list)
+    info: Dict[str, Dict[str, Any]] = {}
+    for k, z in zonas.items():
+        pd = z.get("padre")
+        if pd:
+            miembros[pd["id"]].append(k)
+            info[pd["id"]] = pd
+    oficiales = _poligonos_comunas()
+    grupos = []
+    for gid, ks in miembros.items():
+        inm = [p for k in ks for p in zonas[k]["_inm"]]
+        vistos, peds = set(), []
+        for k in ks:
+            for ped in demanda.get(k, []):
+                if ped["id"] not in vistos:
+                    vistos.add(ped["id"])
+                    peds.append(ped)
+        if len(inm) < MIN_INMUEBLES_ZONA:
+            continue
+        lat, lng = _mediana(p["lat"] for p in inm), _mediana(p["lng"] for p in inm)
+        valor = gid.split(":", 1)[1]
+        g = {"id": gid, "nombre": info[gid]["nombre"], "lat": lat, "lng": lng, "nivel": info[gid]["nivel"],
+             "barrios": [zonas[k]["nombre"] for k in sorted(ks, key=lambda k: -zonas[k]["inmuebles"])][:12],
+             "_miembros": ks}
+        g.update(_estadisticas(inm, peds))
+        g["poligono"] = oficiales.get(valor) or _forma_grupo(lat, lng, [(p["lng"], p["lat"]) for p in inm])
+        grupos.append(g)
+    con_demanda = sorted(g["ratio"] for g in grupos if g["pedidos"] > 0)
+    t1 = con_demanda[len(con_demanda) // 3] if con_demanda else 0
+    t2 = con_demanda[(2 * len(con_demanda)) // 3] if con_demanda else 0
+    for g in grupos:
+        g["temperatura"] = _temperatura(g["pedidos"], g["ratio"], t1, t2)
+    return sorted(grupos, key=lambda g: -(g["inmuebles"] + g["pedidos"] * 3))
 
 
 def _construir() -> Dict[str, Any]:
@@ -317,9 +422,18 @@ def _construir() -> Dict[str, Any]:
                           "demanda": round(dem, 1), "ratio": round(dem / max(1, len(c["inm"])), 3)})
 
     for z in zonas.values():
+        pd = _padre(z["_inm"])
+        z["padre"] = pd
+        z["comuna"] = pd["nombre"] if pd else None          # «San Lucas · El Poblado»
+        z["sector"] = bool(pd and pd["sector"])              # «El Poblado» sin barrio exacto
+    grupos = _grupos(zonas, demanda)
+    for z in zonas.values():
         z.pop("_inm")
+        z.pop("padre", None)
     lista = sorted(zonas.values(), key=lambda z: -(z["inmuebles"] + z["pedidos"] * 3))
+    miembros = {g["id"]: g.pop("_miembros") for g in grupos}
     return {"zonas": lista, "por_id": {z["id"]: z for z in lista}, "puntos": puntos,
+            "comunas": grupos, "comunas_por_id": {g["id"]: g for g in grupos}, "miembros": miembros,
             "puntos_por_id": {pt["i"]: pt for pt in puntos}, "hexagonos": hexagonos,
             "pedidos": pedidos, "umbral": (t1, t2),
             "totales": {"inmuebles": len(inmuebles), "pedidos": len(pedidos), "zonas": len(lista)},
@@ -366,7 +480,7 @@ def _datos() -> Dict[str, Any]:
 def capas() -> Dict[str, Any]:
     """Todo lo agregado de una vez: zonas (con forma), hexágonos y puntos del inventario."""
     d = _datos()
-    return {"zonas": d["zonas"], "hexagonos": d["hexagonos"], "puntos": d["puntos"],
+    return {"zonas": d["zonas"], "comunas": d["comunas"], "hexagonos": d["hexagonos"], "puntos": d["puntos"],
             "totales": d["totales"], "generado": d["generado"]}
 
 
@@ -463,6 +577,12 @@ def _analizar(puntos: List[Dict[str, Any]], pedidos: List[Dict[str, Any]], user_
 
 def zona_detalle(zona_id: str, user_id: Optional[int] = None) -> Optional[Dict[str, Any]]:
     d = _datos()
+    g = d["comunas_por_id"].get(zona_id)
+    if g:   # una comuna o un municipio: lo de todas sus zonas
+        ks = set(d["miembros"].get(zona_id) or [])
+        puntos = [pt for pt in d["puntos"] if pt.get("z") in ks]
+        pedidos = [p for p in d["pedidos"] if ks & set(p.get("_zonas") or [])]
+        return {**g, "tipo": "zona", **_analizar(puntos, pedidos, user_id)}
     z = d["por_id"].get(zona_id)
     if not z:
         return None

@@ -37,6 +37,7 @@ Hablas como un corredor experto, no como un reporte: directo, accionable, en esp
 - Nada de jerga estadística (percentil, mediana, ratio): traduce a negocio ("hay 3 pedidos por cada 10 inmuebles", "lo típico de la zona").
 - "Pedidos" son clientes compradores que otros agentes publicaron en los últimos 120 días. "Inmuebles" es la oferta en venta.
 - "Días que llevan publicados" es la antigüedad típica de lo que SIGUE en venta, no el tiempo en venderse: nunca digas que "tardan X días en venderse".
+- Cada zona dice su comuna (Medellín) o municipio. No compares un sector entero ("El Poblado") con sus propios barrios ("San Lucas"): di que el sector agrupa avisos sin barrio exacto.
 - Temperatura: caliente = mucha demanda frente a la oferta (momento de vendedor); fría = mucha oferta o poca demanda.
 - Usa SOLO los datos que te doy. Si no alcanzan para responder, dilo y sugiere qué mirar en el mapa.
 - Nunca inventes contactos, nombres ni links."""
@@ -92,10 +93,11 @@ def _m(n: Any) -> Optional[float]:
 
 
 def _tabla_zonas(zonas: List[Dict[str, Any]]) -> str:
-    filas = ["id | nombre | inmuebles | pedidos | temperatura | m2_millones | precio_tipico_millones | presupuesto_compradores_millones | dias_que_llevan_publicados_los_que_siguen_en_venta | se_ofrece | se_busca"]
+    filas = ["id | nombre | comuna_o_municipio | inmuebles | pedidos | temperatura | m2_millones | precio_tipico_millones | presupuesto_compradores_millones | dias_que_llevan_publicados_los_que_siguen_en_venta | se_ofrece | se_busca"]
     for z in zonas:
         filas.append(" | ".join(str(x) for x in [
-            z["id"], z["nombre"], z["inmuebles"], z["pedidos"], z["temperatura"], _m(z["precio_m2"]),
+            z["id"], z["nombre"] + (" (sector entero, avisos sin barrio exacto)" if z.get("sector") else ""),
+            z.get("comuna") or "", z["inmuebles"], z["pedidos"], z["temperatura"], _m(z["precio_m2"]),
             _m(z["precio_mediana"]), _m(z["presupuesto_mediana"]),
             round(z["dias_mercado"]) if z.get("dias_mercado") is not None else None,
             ",".join(f"{k}:{v}" for k, v in (z.get("tipos") or {}).items()),
