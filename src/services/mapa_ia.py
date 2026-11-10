@@ -188,16 +188,50 @@ _HERRAMIENTA_LECTURA = {
 }
 
 
-def lectura(user_id: int, zona_id: Optional[str] = None, area: Optional[List[List[float]]] = None) -> Dict[str, Any]:
+def _describir_filtros(f: Dict[str, Any]) -> str:
+    """«apartamento o casa · precio $800–$1.500 millones · área 120–200 m²» para el modelo."""
+    def millones(v):
+        return f"${v / 1e6:,.0f}".replace(",", ".")
+
+    def rangos(rs, fmt, sufijo=""):
+        return " o ".join(f"{fmt(a) if a else 'hasta'}–{fmt(b) if b else 'o más'}{sufijo}" for a, b in rs)
+    partes = []
+    tipos = ([f["tipo"]] if f.get("tipo") else []) + (f.get("tipos") or [])
+    if tipos:
+        partes.append(" o ".join(t.lower() for t in tipos))
+    if f.get("precios"):
+        partes.append("precio " + rangos(f["precios"], millones, " millones"))
+    if f.get("precio_min") or f.get("precio_max"):
+        partes.append("precio " + rangos([(f.get("precio_min"), f.get("precio_max"))], millones, " millones"))
+    if f.get("habs"):
+        partes.append(" o ".join(f"{h}{'+' if h == 4 else ''}" for h in f["habs"]) + " habitaciones")
+    if f.get("hab_min"):
+        partes.append(f"{int(f['hab_min'])}+ habitaciones")
+    if f.get("areas"):
+        partes.append("área " + rangos(f["areas"], lambda v: f"{v:.0f}", " m²"))
+    if f.get("area_min") or f.get("area_max"):
+        partes.append("área " + rangos([(f.get("area_min"), f.get("area_max"))], lambda v: f"{v:.0f}", " m²"))
+    if f.get("parqs"):
+        partes.append(" o ".join(f"{g}{'+' if g == 3 else ''}" for g in f["parqs"]) + " parqueaderos")
+    if f.get("parq_min"):
+        partes.append(f"{int(f['parq_min'])}+ parqueaderos")
+    if f.get("anos") or f.get("ano_min"):
+        partes.append("según año de construcción")
+    return " · ".join(partes)
+
+
+def lectura(user_id: int, zona_id: Optional[str] = None, area: Optional[List[List[float]]] = None,
+            filtros: Any = None) -> Dict[str, Any]:
+    f = mapa_service.normalizar_filtros(filtros)
     if zona_id:
-        datos = mapa_service.zona_detalle(zona_id)
+        datos = mapa_service.zona_detalle(zona_id, filtros=f)
         if not datos:
             raise mapa_service.MapaError("no_encontrado", "Zona no encontrada.")
     elif area:
-        datos = mapa_service.area_detalle(area)
+        datos = mapa_service.area_detalle(area, filtros=f)
     else:
         raise mapa_service.MapaError("invalido", "Falta la zona o el área.")
-    clave = datos["id"]
+    clave = datos["id"] + (json.dumps(f, sort_keys=True) if f else "")
     with _lock:
         c = _cache_lectura.get(clave)
         if c and time.time() - c["t"] < TTL_LECTURA:
@@ -218,8 +252,15 @@ def lectura(user_id: int, zona_id: Optional[str] = None, area: Optional[List[Lis
     }
     if datos.get("zonas_incluidas"):
         resumen["zonas_dentro_del_area"] = [z["nombre"] for z in datos["zonas_incluidas"]]
+    if f:
+        # Las cifras ya vienen filtradas: la lectura habla de ese segmento, no de toda la zona.
+        resumen["segmento_filtrado"] = _describir_filtros(f)
+        resumen.pop("dias_que_tardan_en_salir_del_mercado", None)
+        resumen.pop("avisos_que_salieron_y_se_midieron", None)
+    segmento = (f" Solo cuenta el segmento «{resumen['segmento_filtrado']}» (inmuebles y pedidos que encajan): "
+                "dilo en el titular o en el primer punto y no hables del resto de la zona.") if f else ""
     r = _llamar("Haz la lectura de negocio de esta " + ("zona" if datos["tipo"] == "zona" else "área dibujada por el agente")
-                + ":\n" + json.dumps(resumen, ensure_ascii=False), _HERRAMIENTA_LECTURA, max_tokens=600)
+                + "." + segmento + "\n" + json.dumps(resumen, ensure_ascii=False), _HERRAMIENTA_LECTURA, max_tokens=600)
     salida = {"titular": str(r.get("titular") or "").strip(), "puntos": [str(p).strip() for p in (r.get("puntos") or [])][:3],
               "accion": r.get("accion") if r.get("accion") in ("captar", "vender", "ajustar_precio", "esperar") else "esperar",
               "recomendacion": str(r.get("recomendacion") or "").strip()}

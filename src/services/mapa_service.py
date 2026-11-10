@@ -646,20 +646,169 @@ def _analizar(puntos: List[Dict[str, Any]], pedidos: List[Dict[str, Any]], user_
     }
 
 
-def zona_detalle(zona_id: str, user_id: Optional[int] = None) -> Optional[Dict[str, Any]]:
+
+# ---------------------------------------------------------------------------
+# Filtros del mapa en el servidor (feedback VIP 10-nov, Daniel: «la lectura de la IA no es
+# consistente con el filtro»). Mismas reglas que mvp-tu360/src/pages/chat/mapa/filtrosZonas.ts:
+# cada lista se cumple con cualquiera de sus opciones; los sueltos (tipo, precio_min…) los usan
+# las preguntas guiadas y la IA. Un pedido que no dice un dato también cuenta.
+# ---------------------------------------------------------------------------
+
+_TIPOS_PEDIDO = {"Apartamento": ["apartamento"], "Casa": ["casa"], "Apartaestudio": ["apartaestudio", "apartamento"],
+                 "Lote": ["lote"], "Local": ["local"], "Oficina": ["oficina", "consultorio"],
+                 "Finca": ["finca", "casa_campestre"]}
+
+
+def _num(v: Any) -> Optional[float]:
+    try:
+        return float(v) if v not in (None, "") else None
+    except (TypeError, ValueError):
+        return None
+
+
+def _rangos(v: Any) -> List[Tuple[Optional[float], Optional[float]]]:
+    out = []
+    for r in v or []:
+        if isinstance(r, (list, tuple)) and len(r) == 2:
+            out.append((_num(r[0]), _num(r[1])))
+    return out[:10]
+
+
+def normalizar_filtros(f: Any) -> Dict[str, Any]:
+    """Solo lo que se entiende; {} si no hay filtros."""
+    if not isinstance(f, dict):
+        return {}
+    n: Dict[str, Any] = {}
+    for k in ("precio_min", "precio_max", "hab_min", "area_min", "area_max", "parq_min", "ano_min", "hab_pedido_max"):
+        if _num(f.get(k)):
+            n[k] = _num(f[k])
+    if isinstance(f.get("tipo"), str) and f["tipo"].strip():
+        n["tipo"] = f["tipo"].strip().title()
+    tipos = [str(t).strip().title() for t in (f.get("tipos") or []) if str(t).strip()][:10]
+    if tipos:
+        n["tipos"] = tipos
+    for k in ("habs", "parqs"):
+        xs = sorted({int(x) for x in (f.get(k) or []) if _num(x) is not None})[:10]
+        if xs:
+            n[k] = xs
+    for k in ("precios", "areas", "anos"):
+        rs = _rangos(f.get(k))
+        if rs:
+            n[k] = rs
+    return n
+
+
+def _en(v: float, rangos, max_inclusivo: bool = False, holgura: float = 1.0) -> bool:
+    for a, b in rangos:
+        if (a is None or v >= a) and (b is None or (v <= b * holgura if max_inclusivo else v < b)):
+            return True
+    return False
+
+
+def punto_pasa(pt: Dict[str, Any], f: Dict[str, Any]) -> bool:
+    p, h, s, g, an = pt.get("p"), pt.get("h"), pt.get("s"), pt.get("g"), pt.get("an")
+    if f.get("tipo") and pt.get("t") != f["tipo"]:
+        return False
+    if f.get("tipos") and pt.get("t") not in f["tipos"]:
+        return False
+    if f.get("precio_min") and (p or 0) < f["precio_min"]:
+        return False
+    if f.get("precio_max") and (p if p is not None else float("inf")) > f["precio_max"]:
+        return False
+    if f.get("precios") and (p is None or not _en(p, f["precios"])):
+        return False
+    if f.get("hab_min") and (h or 0) < f["hab_min"]:
+        return False
+    if f.get("habs") and (h is None or min(int(h), 4) not in f["habs"]):
+        return False
+    if f.get("area_min") and (s or 0) < f["area_min"]:
+        return False
+    if f.get("area_max") and (s if s is not None else float("inf")) >= f["area_max"]:
+        return False
+    if f.get("areas") and (s is None or not _en(s, f["areas"])):
+        return False
+    if f.get("parq_min") and (g or 0) < f["parq_min"]:
+        return False
+    if f.get("parqs") and min(int(g or 0), 3) not in f["parqs"]:
+        return False
+    if f.get("ano_min") and (an or 0) < f["ano_min"]:
+        return False
+    if f.get("anos") and (an is None or not _en(an, f["anos"])):
+        return False
+    return True
+
+
+def pedido_pasa(ped: Dict[str, Any], f: Dict[str, Any]) -> bool:
+    c = ped.get("criterios") or {}
+    tipos_ped = [str(t).lower() for t in c.get("tipos") or []]
+    elegidos = ([f["tipo"]] if f.get("tipo") else []) + (f.get("tipos") or [])
+    if elegidos and tipos_ped:
+        buscados = {t for e in elegidos for t in _TIPOS_PEDIDO.get(e, [e.lower()])}
+        if not buscados & set(tipos_ped):
+            return False
+    h, a = _num(c.get("habitaciones_min")), _num(c.get("area_min"))
+    g, pmax = _num(c.get("parqueaderos_min")), _num(c.get("presupuesto_max"))
+    if h is not None:
+        if f.get("hab_min") and h < f["hab_min"]:
+            return False
+        if f.get("hab_pedido_max") and h > f["hab_pedido_max"]:
+            return False
+        if f.get("habs") and min(int(h), 4) not in f["habs"]:
+            return False
+    if a is not None:
+        if (f.get("area_min") and a < f["area_min"]) or (f.get("area_max") and a >= f["area_max"]):
+            return False
+        if f.get("areas") and not _en(a, f["areas"]):
+            return False
+    if g is not None:
+        if f.get("parq_min") and g < f["parq_min"]:
+            return False
+        if f.get("parqs") and min(int(g), 3) not in f["parqs"]:
+            return False
+    if pmax is not None:
+        if (f.get("precio_min") and pmax < f["precio_min"]) or (f.get("precio_max") and pmax > f["precio_max"] * 1.15):
+            return False
+        if f.get("precios") and not _en(pmax, f["precios"], max_inclusivo=True, holgura=1.15):
+            return False
+    return True
+
+
+def _estadisticas_puntos(puntos: List[dict], peds: List[dict], umbral) -> Dict[str, Any]:
+    """Las cifras de arriba del panel, con los puntos que pasaron los filtros."""
+    presup = [_num((p.get("criterios") or {}).get("presupuesto_max")) for p in peds]
+    tipos = Counter(pt["t"] for pt in puntos if pt.get("t"))
+    tipos_buscados = Counter(str(t).title() for p in peds for t in ((p.get("criterios") or {}).get("tipos") or []))
+    ratio = round(len(peds) / max(1, len(puntos)), 3)
+    return {
+        "inmuebles": len(puntos), "pedidos": len(peds),
+        "precio_m2": _mediana(pt.get("m") for pt in puntos), "precio_mediana": _mediana(pt.get("p") for pt in puntos),
+        "presupuesto_mediana": _mediana(x for x in presup if x), "dias_mercado": _mediana(pt.get("d") for pt in puntos),
+        "tipos": dict(tipos.most_common(4)), "tipos_buscados": dict(tipos_buscados.most_common(4)), "ratio": ratio,
+        "temperatura": _temperatura(len(peds), ratio, *umbral), "filtrada": True,
+    }
+
+
+def zona_detalle(zona_id: str, user_id: Optional[int] = None, filtros: Any = None) -> Optional[Dict[str, Any]]:
     d = _datos()
+    f = normalizar_filtros(filtros)
     g = d["comunas_por_id"].get(zona_id)
     if g:   # una comuna o un municipio: lo de todas sus zonas
         ks = set(d["miembros"].get(zona_id) or [])
+        base = g
         puntos = [pt for pt in d["puntos"] if pt.get("z") in ks]
         pedidos = [p for p in d["pedidos"] if ks & set(p.get("_zonas") or [])]
-        return {**g, "tipo": "zona", **_analizar(puntos, pedidos, user_id)}
-    z = d["por_id"].get(zona_id)
-    if not z:
-        return None
-    puntos = [pt for pt in d["puntos"] if pt.get("z") == zona_id]
-    pedidos = [p for p in d["pedidos"] if zona_id in (p.get("_zonas") or [])]
-    return {**z, "tipo": "zona", **_analizar(puntos, pedidos, user_id)}
+    else:
+        base = d["por_id"].get(zona_id)
+        if not base:
+            return None
+        puntos = [pt for pt in d["puntos"] if pt.get("z") == zona_id]
+        pedidos = [p for p in d["pedidos"] if zona_id in (p.get("_zonas") or [])]
+    if not f:
+        return {**base, "tipo": "zona", **_analizar(puntos, pedidos, user_id)}
+    puntos = [pt for pt in puntos if punto_pasa(pt, f)]
+    pedidos = [p for p in pedidos if pedido_pasa(p, f)]
+    return {**base, "tipo": "zona", **_estadisticas_puntos(puntos, pedidos, d["umbral"]),
+            "filtros": f, **_analizar(puntos, pedidos, user_id)}
 
 
 def _validar_poligono(poligono: Any) -> List[List[float]]:
@@ -679,9 +828,11 @@ def _validar_poligono(poligono: Any) -> List[List[float]]:
     return anillo
 
 
-def area_detalle(poligono: Any, user_id: Optional[int] = None, nombre: Optional[str] = None) -> Dict[str, Any]:
+def area_detalle(poligono: Any, user_id: Optional[int] = None, nombre: Optional[str] = None,
+                 filtros: Any = None) -> Dict[str, Any]:
     anillo = _validar_poligono(poligono)
     d = _datos()
+    f = normalizar_filtros(filtros)
     xs, ys = [v[0] for v in anillo], [v[1] for v in anillo]
     caja = (min(xs), min(ys), max(xs), max(ys))
     puntos = [pt for pt in d["puntos"] if caja[0] <= pt["x"] <= caja[2] and caja[1] <= pt["y"] <= caja[3]
@@ -692,6 +843,9 @@ def area_detalle(poligono: Any, user_id: Optional[int] = None, nombre: Optional[
                   if _dentro(z["lng"], z["lat"], anillo) or (z["inmuebles"] and por_zona.get(z["id"], 0) / z["inmuebles"] >= 0.3)]
     ids_zona = {z["id"] for z in zonas_area}
     pedidos = [p for p in d["pedidos"] if ids_zona & set(p.get("_zonas") or [])]
+    if f:
+        puntos = [pt for pt in puntos if punto_pasa(pt, f)]
+        pedidos = [p for p in pedidos if pedido_pasa(p, f)]
     # Las estadísticas usan los inmuebles completos del caché (tipo, precio, fecha)
     ids = {pt["i"] for pt in puntos}
     with get_db() as db:

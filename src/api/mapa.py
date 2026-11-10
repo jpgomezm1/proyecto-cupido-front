@@ -83,7 +83,13 @@ def zonas():
 @require_chat_auth
 def zona(zona_id: str):
     def f():
-        d = svc.zona_detalle(zona_id, _uid())
+        f = None
+        if request.args.get('f'):
+            try:
+                f = json.loads(request.args['f'])
+            except ValueError:
+                f = None
+        d = svc.zona_detalle(zona_id, _uid(), f)
         if not d:
             raise svc.MapaError("no_encontrado", "Zona no encontrada.")
         return _ok(d)
@@ -94,7 +100,7 @@ def zona(zona_id: str):
 @require_chat_auth
 def area():
     d = _json()
-    return _manejar(lambda: _ok(svc.area_detalle(d.get('poligono'), _uid(), d.get('nombre'))), 'area')
+    return _manejar(lambda: _ok(svc.area_detalle(d.get('poligono'), _uid(), d.get('nombre'), d.get('filtros'))), 'area')
 
 
 @mapa_bp.route('/areas', methods=['GET'])
@@ -131,7 +137,7 @@ def preguntar():
 @require_chat_auth
 def lectura():
     d = _json()
-    return _manejar(lambda: _ok(mapa_ia.lectura(_uid(), d.get('zona_id'), d.get('area'))), 'lectura')
+    return _manejar(lambda: _ok(mapa_ia.lectura(_uid(), d.get('zona_id'), d.get('area'), d.get('filtros'))), 'lectura')
 
 
 @mapa_bp.route('/buscar', methods=['GET'])
