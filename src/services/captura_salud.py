@@ -59,3 +59,38 @@ def _avisar(horas: Optional[float], ultima: Optional[datetime]) -> None:
                   f"<p>{texto}</p>", texto, "alerta_captura", esperar=True)
     except Exception as e:  # noqa: BLE001
         print(f"[CAPTURA] No pude mandar el correo: {e}")
+
+
+# ── ¿La instancia de WhatsApp sigue conectada? ───────────────────────────────
+# 6 al 10-nov-2026: UltraMSG estuvo desconectado tres días y solo se supo por la falta de capturas
+# (alarma de 6 h) y porque a los agentes no les llegaba el código. Ahora se le pregunta su estado.
+_ultimo_aviso_wa: Optional[datetime] = None
+
+
+def revisar_whatsapp(ahora: Optional[datetime] = None) -> Dict[str, Any]:
+    """Si la instancia está desconectada avisa por correo y a Sentry, como mucho cada 6 h."""
+    global _ultimo_aviso_wa
+    from src.services.whatsapp_sender import instancia_conectada
+    ahora = ahora or datetime.now(timezone.utc)
+    conectada = instancia_conectada(forzar=True)
+    if conectada:
+        _ultimo_aviso_wa = None          # se reconectó: el próximo corte avisa de inmediato
+        return {"conectada": True}
+    if _ultimo_aviso_wa and ahora - _ultimo_aviso_wa < timedelta(hours=6):
+        return {"conectada": False}
+    _ultimo_aviso_wa = ahora
+    texto = ("La instancia de WhatsApp (UltraMSG) está DESCONECTADA: no entran los grupos y no salen mensajes "
+             "(códigos de verificación, presentaciones, alertas). Entra a UltraMSG, revisa el pago y escanea el QR "
+             "con el celular de Fynder. Mientras tanto los códigos salen por SMS si está configurado.")
+    print(f"[WHATSAPP] ALERTA {texto}")
+    try:
+        import sentry_sdk
+        sentry_sdk.capture_message("UltraMSG desconectado", level="error")
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        from src.services import correo_service as cs
+        cs.enviar(cs.buzon_soporte(), "Fynder: WhatsApp desconectado", f"<p>{texto}</p>", texto, "alerta_whatsapp", esperar=True)
+    except Exception as e:  # noqa: BLE001
+        print(f"[WHATSAPP] no se pudo avisar por correo: {e}")
+    return {"conectada": False, "avisado": True}

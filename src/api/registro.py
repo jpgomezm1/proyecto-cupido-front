@@ -73,7 +73,8 @@ def canjear_codigo_acceso():
 def enviar_codigo():
     d = request.get_json(silent=True) or {}
     try:
-        return jsonify({"success": True, "data": svc.enviar_codigo(request.chat_user['id'], d.get('telefono'))})
+        canal = d.get('canal') if d.get('canal') in ('whatsapp', 'sms') else None
+        return jsonify({"success": True, "data": svc.enviar_codigo(request.chat_user['id'], d.get('telefono'), canal)})
     except svc.RegistroError as e:
         return _error(e)
     except Exception as e:

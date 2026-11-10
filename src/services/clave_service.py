@@ -105,12 +105,23 @@ def solicitar(usuario: Optional[str], ip: Optional[str] = None) -> Dict[str, Any
 
     minutos = int(VIGENCIA.total_seconds() // 60)
     if "whatsapp" in canales:
+        # WhatsApp si la instancia está conectada; si no, SMS (el correo sale igual, abajo).
+        from src.services import sms_sender
+        from src.services.whatsapp_sender import instancia_conectada
         try:
+            if not instancia_conectada():
+                raise WhatsAppSendError("instancia desconectada")
             enviar_whatsapp(u["telefono"], f"Tu código para cambiar la clave de Fynder es *{codigo}*.\n\n"
                                            f"Vence en {minutos} minutos. Si no lo pediste, ignora este mensaje: "
                                            "tu clave sigue igual.")
         except WhatsAppSendError as e:
             print(f"⚠️ Recuperar clave: no salió el WhatsApp a usuario {u['id']}: {e}")
+            if sms_sender.disponible():
+                try:
+                    sms_sender.enviar_sms(f"+57{re.sub(r'[^0-9]', '', u['telefono'])[-10:]}",
+                                          f"Tu codigo para cambiar la clave de Fynder es {codigo}. Vence en {minutos} minutos.")
+                except sms_sender.SMSError as e2:
+                    print(f"⚠️ Recuperar clave: tampoco salió el SMS: {e2}")
     if "correo" in canales:
         correo_service.codigo_clave(u.get("nombre") or "", u["email"], codigo, minutos)
     print(f"🔑 Recuperar clave: código a usuario {u['id']} por {','.join(canales)}")

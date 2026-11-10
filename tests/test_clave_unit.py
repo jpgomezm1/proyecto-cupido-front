@@ -42,6 +42,11 @@ def entorno(monkeypatch):
     monkeypatch.setattr(c, "enviar_whatsapp", lambda tel, txt: estado["wa"].append((tel, txt)))
     monkeypatch.setattr(c.correo_service, "codigo_clave", lambda n, e, cod, m: estado["correos"].append((e, cod)))
     monkeypatch.setattr(c.correo_service, "clave_cambiada", lambda n, e: estado["correos"].append((e, "cambiada")))
+    # Sin red: WhatsApp conectado y sin SMS (los canales se prueban en test_codigo_canal_unit.py).
+    import src.services.whatsapp_sender as ws
+    import src.services.sms_sender as sms
+    monkeypatch.setattr(ws, "instancia_conectada", lambda forzar=False: True)
+    monkeypatch.setattr(sms, "disponible", lambda: False)
     return estado
 
 

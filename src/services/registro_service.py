@@ -25,7 +25,8 @@ from typing import Any, Dict, Optional
 from src.services import correo_service, suscripcion_service
 from src.services.db import get_db, fetch_one, scalar
 from src.services.textutils import normalize_phone
-from src.services.whatsapp_sender import WhatsAppSendError, enviar_whatsapp
+from src.services import sms_sender
+from src.services.whatsapp_sender import WhatsAppSendError, enviar_whatsapp_seguro, instancia_conectada
 
 _EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 MIN_CLAVE = 8
@@ -129,7 +130,10 @@ def registrar(nombre: str, email: str, clave: str, telefono: str, acepta_termino
 # Verificación del celular
 # ---------------------------------------------------------------------------
 
-def enviar_codigo(user_id: int, telefono: Optional[str] = None) -> Dict[str, Any]:
+def enviar_codigo(user_id: int, telefono: Optional[str] = None, canal: Optional[str] = None) -> Dict[str, Any]:
+    """Manda el código por WhatsApp o, si la instancia está desconectada o lo piden (`canal='sms'`), por SMS.
+    Nunca por correo: un código por correo no prueba que el celular sea de quien lo pide, y verificarlo da
+    el control de los inmuebles publicados con ese número."""
     with get_db() as db:
         cur = db.cursor
         usuario = fetch_one(cur, "SELECT id, telefono, telefono_verificado, activo FROM chat_users WHERE id = %s",
@@ -162,17 +166,27 @@ def enviar_codigo(user_id: int, telefono: Optional[str] = None) -> Dict[str, Any
             cur.execute("UPDATE chat_users SET telefono = %s WHERE id = %s", (tel, user_id))
         db.conn.commit()
 
-    enviado = True
-    try:
-        enviar_whatsapp(tel, f"Tu código de Fynder es *{codigo}*.\n\nVence en 10 minutos. "
-                             "Si no lo pediste, ignora este mensaje.")
-    except WhatsAppSendError as e:
-        # Sin WhatsApp saliente la app ofrece el respaldo: el agente le escribe a
-        # Fynder DESDE ese celular y el equipo lo verifica en el admin (Atención ›
-        # Celulares). Nunca por correo: no prueba que el número sea suyo.
-        print(f"⚠️ No se pudo enviar el código a usuario {user_id}: {e}")
-        enviado = False
-    return {"ok": True, "telefono": tel, "enviado": enviado,
+    # WhatsApp si está conectado; si no (o si lo piden), SMS. Si nada sale, la app ofrece el respaldo:
+    # el agente le escribe a Fynder DESDE ese celular y el equipo lo verifica (Admin › Atención › Celulares).
+    whatsapp_ok = instancia_conectada()
+    sms_ok = sms_sender.disponible()
+    usado = None
+    if canal != "sms" and whatsapp_ok:
+        try:
+            enviar_whatsapp_seguro(tel, f"Tu código de Fynder es *{codigo}*.\n\nVence en 10 minutos. "
+                                        "Si no lo pediste, ignora este mensaje.")
+            usado = "whatsapp"
+        except WhatsAppSendError as e:
+            print(f"⚠️ Código por WhatsApp a usuario {user_id} no salió: {e}")
+    if usado is None and sms_ok:
+        try:
+            sms_sender.enviar_sms(f"+57{tel[-10:]}", f"Tu codigo de Fynder es {codigo}. Vence en 10 minutos.")
+            usado = "sms"
+        except sms_sender.SMSError as e:
+            print(f"⚠️ Código por SMS a usuario {user_id} no salió: {e}")
+    enviado = usado is not None
+    return {"ok": True, "telefono": tel, "enviado": enviado, "canal": usado,
+            "whatsapp_conectado": whatsapp_ok, "sms_disponible": sms_ok,
             "vence_minutos": int(VIGENCIA_CODIGO.total_seconds() // 60)}
 
 

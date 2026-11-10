@@ -153,6 +153,7 @@ if __name__ == '__main__':
                 r = captura_salud.revisar()
                 if r.get("caida"):
                     print(f"[CAPTURA] {r}")
+                captura_salud.revisar_whatsapp()   # la instancia de UltraMSG, cada hora y todos los días
             except Exception as e:  # noqa: BLE001 — nunca tumbar el worker
                 _reportar("CAPTURA", e)
 
