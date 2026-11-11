@@ -22,3 +22,24 @@ def test_vacio_si_falta():
 
 def test_cero_en_area_o_banos_es_dato_mal_cargado():
     assert datos_faltantes({**COMPLETO, "area_construida": 0, "banos": 0, "estrato": 0}) == ["área", "baños", "estrato"]
+
+
+def test_lote_no_pide_habitaciones_banos_ni_parqueaderos():
+    lote = {"tipo_propiedad": "Lote", "area_construida": 1200, "habitaciones": 0, "banos": None, "parqueaderos": None,
+            "estrato": None, "administracion": None}
+    assert datos_faltantes(lote) == []
+    assert datos_faltantes({**lote, "area_construida": None}) == ["área"]
+
+
+def test_comercial_no_pide_habitaciones():
+    local = {"tipo_propiedad": "Local comercial", "area_construida": 80, "habitaciones": None, "banos": None,
+             "parqueaderos": None, "estrato": 4, "administracion": 0}
+    assert datos_faltantes(local) == []
+    assert datos_faltantes({**local, "estrato": None}) == ["estrato"]
+
+
+def test_clase_tipo():
+    from src.services.radar_service import clase_tipo
+    assert clase_tipo("Lote") == "lote" and clase_tipo("Terreno") == "lote"
+    assert clase_tipo("Oficina") == "comercial" and clase_tipo("Bodega") == "comercial"
+    assert clase_tipo("Apartamento") is None and clase_tipo("Finca") is None and clase_tipo(None) is None

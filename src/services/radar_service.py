@@ -322,8 +322,29 @@ _DATOS = (("area_construida", "área", False), ("habitaciones", "habitaciones", 
           ("parqueaderos", "parqueaderos", True), ("estrato", "estrato", False), ("administracion", "administración", True))
 
 
+# Un lote no tiene habitaciones, baños ni parqueaderos; un local, una oficina o una bodega no tienen
+# habitaciones y los baños y parqueaderos son opcionales (feedback VIP 10-nov: no llegaba a 100).
+_NO_APLICA = {
+    "lote": {"habitaciones", "banos", "parqueaderos", "estrato", "administracion"},
+    "comercial": {"habitaciones", "banos", "parqueaderos"},
+}
+
+
+def clase_tipo(tipo: Optional[str]) -> Optional[str]:
+    """'lote', 'comercial' o None (vivienda) según el tipo de inmueble."""
+    import unicodedata
+    t = unicodedata.normalize("NFKD", (tipo or "").lower()).encode("ascii", "ignore").decode()
+    if any(x in t for x in ("lote", "terreno")):
+        return "lote"
+    if any(x in t for x in ("local", "oficina", "bodega", "consultorio", "edificio", "nave", "comercial")):
+        return "comercial"
+    return None
+
+
 def datos_faltantes(p: Dict[str, Any]) -> List[str]:
-    return [et for k, et, cero_vale in _DATOS if (p.get(k) is None if cero_vale else not p.get(k))]
+    fuera = _NO_APLICA.get(clase_tipo(p.get("tipo_propiedad")), set())
+    return [et for k, et, cero_vale in _DATOS
+            if k not in fuera and (p.get(k) is None if cero_vale else not p.get(k))]
 
 
 def calidad(property_id: int, tel10: str) -> Dict[str, Any]:
@@ -361,7 +382,12 @@ def calidad(property_id: int, tel10: str) -> Dict[str, Any]:
     faltan = datos_faltantes(p)
     chequeo("datos", 15, not faltan, "Datos completos.", "Faltan datos: " + ", ".join(faltan) + ".", "completar_datos")
     amen = (p["amenidades_internas"] or []) + (p["amenidades_externas"] or [])
-    chequeo("amenidades", 5, len(amen) >= 4, "Características bien listadas.",
+    clase = clase_tipo(p.get("tipo_propiedad"))
+    chequeo("amenidades", 5, len(amen) >= (2 if clase == "lote" else 4), "Características bien listadas.",
+            "Lista las características (servicios públicos, vía de acceso, topografía, uso del suelo…): son filtros que usan los compradores."
+            if clase == "lote" else
+            "Lista las características (vitrina, baño, bodega, parqueadero…): son filtros que usan los compradores."
+            if clase == "comercial" else
             "Lista las características (balcón, ascensor, piscina…): son filtros que usan los compradores.",
             "completar_datos")
 
