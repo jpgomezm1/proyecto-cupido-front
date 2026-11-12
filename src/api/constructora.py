@@ -3,6 +3,7 @@ Vista de constructora (piloto Conaltura): su inventario y los pedidos que le enc
 
     GET /api/chat/constructora/inventario[?refrescar=1]   → inmuebles con cuántos pedidos les encajan
     GET /api/chat/constructora/inmuebles/<id>             → el inmueble y sus pedidos (porcentaje + contacto)
+    PUT /api/chat/constructora/inmuebles/<id>/precio      {precio} → el precio de esa tipología
 
 Solo para cuentas con `chat_users.constructora_id`. La lógica vive en `constructora_service.py`.
 """
@@ -40,3 +41,11 @@ def inventario():
 def inmueble(prop_id):
     uid = request.chat_user['id']
     return _manejar(lambda: constructora_service.inmueble(uid, prop_id), 'inmueble')
+
+
+@constructora_bp.route('/inmuebles/<int:prop_id>/precio', methods=['PUT'])
+@require_chat_auth
+def precio(prop_id):
+    uid = request.chat_user['id']
+    body = request.get_json(silent=True) or {}
+    return _manejar(lambda: constructora_service.poner_precio(uid, prop_id, body.get('precio')), 'precio')

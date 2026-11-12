@@ -87,6 +87,8 @@ def _tarjeta(p: Dict[str, Any]) -> Dict[str, Any]:
         "precio": int(p["precio"]) if p.get("precio") else None, "area": f.get("area_m2"),
         "habitaciones": p.get("habitaciones"), "banos": p.get("banos"), "parqueaderos": p.get("parqueaderos"),
         "imagen": f.get("imagen"), "activa": bool(p.get("activa")),
+        # El cargue pone el precio «desde» del proyecto; el de cada tipología lo pone la constructora.
+        "precio_confirmado": "precio" in (p.get("campos_editados") or []),
     }
 
 
@@ -121,6 +123,33 @@ def inventario(user_id: int, refrescar: bool = False) -> Dict[str, Any]:
     with _lock:
         _cache[cid] = (time.time(), out)
     return {**out, "constructora": c}
+
+
+PRECIO_MIN, PRECIO_MAX = 20_000_000, 50_000_000_000
+
+
+def poner_precio(user_id: int, prop_id: int, precio: Any) -> Dict[str, Any]:
+    """La constructora pone el precio de una tipología (el cargue trae el «desde» del proyecto)."""
+    try:
+        precio = int(float(precio))
+    except (TypeError, ValueError):
+        raise ConstructoraError("precio_invalido", "Escribe el precio en pesos, por ejemplo 480.000.000.")
+    if not PRECIO_MIN <= precio <= PRECIO_MAX:
+        raise ConstructoraError("precio_invalido", "Escribe el precio completo en pesos, por ejemplo 480.000.000.")
+    from src.services.textutils import format_cop
+    with get_db() as db:
+        c = _exigir(db.cursor, user_id)
+        db.cursor.execute("""
+            UPDATE propiedades SET precio = %s, precio_texto = %s, editado_por_agente_at = NOW(),
+                   campos_editados = (SELECT ARRAY(SELECT DISTINCT unnest(COALESCE(campos_editados, '{}') || ARRAY['precio'])))
+            WHERE id = %s AND constructora_id = %s RETURNING id
+        """, (precio, format_cop(precio), prop_id, c["id"]))
+        if not db.cursor.fetchone():
+            raise ConstructoraError("no_encontrado", "Ese inmueble no es de tu inventario.", 404)
+        db.conn.commit()
+    with _lock:
+        _cache.pop(c["id"], None)
+    return {"id": prop_id, "precio": precio, "precio_confirmado": True}
 
 
 def inmueble(user_id: int, prop_id: int, limit: int = 60) -> Dict[str, Any]:
