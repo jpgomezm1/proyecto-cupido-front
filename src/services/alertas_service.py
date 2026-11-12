@@ -28,11 +28,12 @@ from src.services.db import fetch_all, fetch_one, get_db, scalar
 UMBRAL = float(os.getenv("FYNDER_ALERTA_UMBRAL", "72"))
 HORAS_CORREO = float(os.getenv("FYNDER_ALERTA_CORREO_HORAS", "24"))   # un resumen al día
 MAX_POR_CLIENTE = 5          # alertas nuevas por cliente en una corrida (lo mejor primero)
-UMBRAL_COMPRADOR = int(os.getenv("FYNDER_ALERTA_COMPRADOR_UMBRAL", "78"))
-# Topes de la semana 1 (546 alertas en 3,5 días, 0 compradores abiertos): pocas y buenas.
-MAX_COMPRADORES_POR_INMUEBLE = 3   # por inmueble en DIAS_TOPE_INMUEBLE
+# 12-nov-2026: 446 alertas de comprador en 12 días, 0 leídas y 0 contactos abiertos desde ellas. Solo las
+# muy buenas (≥ 90 %) y una al día por agente: unas 27 en esos días en vez de 446.
+UMBRAL_COMPRADOR = int(os.getenv("FYNDER_ALERTA_COMPRADOR_UMBRAL", "90"))
+MAX_COMPRADORES_POR_INMUEBLE = int(os.getenv("FYNDER_ALERTA_COMPRADOR_INMUEBLE", "1"))   # por inmueble en DIAS_TOPE_INMUEBLE
 DIAS_TOPE_INMUEBLE = 7
-MAX_COMPRADORES_POR_DIA = 5        # por agente en 24 h
+MAX_COMPRADORES_POR_DIA = int(os.getenv("FYNDER_ALERTA_COMPRADOR_DIA", "1"))              # por agente en 24 h
 MAX_EN_CORREO = 6                  # el resumen trae lo mejor; el resto queda en la campana
 
 

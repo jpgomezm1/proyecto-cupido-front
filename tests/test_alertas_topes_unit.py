@@ -18,7 +18,8 @@ def test_compradores_mejor_primero_y_tope_por_agente():
     cur = Cur()
     cands = [(70 + i, 1, 100 + i, 500 + i, []) for i in range(10)]   # 10 inmuebles distintos del agente 1
     assert a._insertar_compradores(cur, cands, {}, {}) == a.MAX_COMPRADORES_POR_DIA
-    assert [p[1] for p in cur.insertados] == [109, 108, 107, 106, 105]
+    # Los mejores primero, hasta el tope del día.
+    assert [p[1] for p in cur.insertados] == [109, 108, 107, 106, 105][:a.MAX_COMPRADORES_POR_DIA]
 
 
 def test_tope_por_inmueble_cuenta_lo_ya_creado():
