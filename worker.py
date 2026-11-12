@@ -184,6 +184,12 @@ if __name__ == '__main__':
                 print(f"[ALERTAS] correo {alertas_service.enviar_resumenes()}")
             except Exception as e:  # noqa: BLE001
                 _reportar("ALERTAS-CORREO", e)
+            # Leads de las constructoras: pedidos nuevos que encajan con su inventario, validados con Jev.
+            try:
+                from src.services import constructora_service
+                print(f"[CONSTRUCTORA] {constructora_service.detectar()}")
+            except Exception as e:  # noqa: BLE001 — sin la migración 085 no hace nada
+                _reportar("CONSTRUCTORA", e)
             # Encargos de Findy (mismo ciclo: también es SQL y puntaje, sin IA).
             try:
                 from src.services import encargos_service

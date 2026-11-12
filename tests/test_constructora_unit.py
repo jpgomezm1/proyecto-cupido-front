@@ -40,3 +40,40 @@ def test_por_debajo_del_minimo_no_encaja():
     crit = {"tipos": ["apartamento"], "ciudades": ["Medellín"], "presupuesto_min": 1_200_000_000,
             "presupuesto_max": 1_500_000_000}
     assert cs.puntuar(FICHA, crit)[2]
+
+
+# ── equipo y leads detectados (migración 085) ─────────────────────────────
+
+from src.services import constructora_service as cons  # noqa: E402
+
+
+def test_conteo_por_quien_lo_tiene():
+    leads = {1: {}, 2: {}, 3: {}, 4: {}, 5: {}}
+    estados = {2: {"estado": "contactado", "asignado_a": 10}, 3: {"estado": "nuevo", "asignado_a": 11},
+               4: {"estado": "descartado", "asignado_a": 10}, 5: {"estado": "interesado", "asignado_a": 11}}
+    n = cons._conteo(leads, estados, uid=10)
+    assert (n["libres"], n["mios"], n["equipo"]) == (1, 1, 2)
+    assert n["descartado"] == 1 and n["total"] == 5 and n["en_gestion"] == 2
+
+
+def test_solo_se_ve_lo_que_el_detector_valido():
+    leads = {1: {}, 2: {}, 3: {}}
+    estados = {1: {"visible": True}, 2: {"visible": False}}
+    assert set(cons._visibles(leads, estados, detecta=True)) == {1}
+    # Antes de la primera corrida del detector se ve todo el cruce.
+    assert set(cons._visibles(leads, estados, detecta=False)) == {1, 2, 3}
+
+
+def test_jev_sin_llave_no_esconde_nada(monkeypatch):
+    from src.services import busqueda_jev
+    monkeypatch.delenv("TYPESAFE_API_KEY", raising=False)
+    assert busqueda_jev.calificar([{"texto": "x", "pedido": {}, "inmueble": "y"}] * 2) == [None, None]
+
+
+def test_inmueble_corto_para_jev():
+    pr = {"nombre": "Livorno", "zona": "Loma de San José", "ciudad": "Sabaneta", "descripcion": "Proyecto nuevo",
+          "_constructora": "Conaltura",
+          "tipologias": [{"id": 7, "nombre": "Tipo B", "tipo": "Apartamento", "precio": 461_000_000, "area": 55.0,
+                          "habitaciones": 2, "banos": 2, "parqueaderos": 1}]}
+    t = cons._inmueble_corto(pr, 7)
+    assert "Loma de San José, Sabaneta" in t and "55 m²" in t and "Conaltura" in t

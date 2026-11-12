@@ -80,3 +80,42 @@ def reordenar_jev(texto: str, ped: Dict[str, Any], resultados: List[Dict[str, An
         r["score_final"] = round(100 * (PESO_JEV * enc / 3 + (1 - PESO_JEV) * r["score"] / 100), 1)
     top.sort(key=lambda x: x.get("score_final", x["score"]), reverse=True)
     return top + resultados[N_CANDIDATOS:]
+
+
+# ── calificar pares sueltos (leads de constructora) ─────────────────────────
+
+def calificar(pares: List[Dict[str, Any]], paralelo: int = 20) -> List[Any]:
+    """Grado de encaje 0..3 de cada par {texto, pedido (dict), inmueble (texto corto)}; None si no se pudo.
+
+    Lo usa el detector de leads de las constructoras (`constructora_service.detectar`) para no mostrar
+    cruces que el puntaje da por buenos pero no tienen sentido. Sin TYPESAFE_API_KEY devuelve todo None.
+    """
+    if not pares or not os.getenv("TYPESAFE_API_KEY"):
+        return [None] * len(pares)
+
+    async def _correr():
+        from typesafe_sdk import AsyncTypeSafeClient, Score
+        sem = asyncio.Semaphore(paralelo)
+        q = {"encaje": Score(
+            instructions="¿Qué tan bien encaja el `inmueble` (vivienda nueva de una constructora) con lo que busca "
+                         "el cliente del agente? Piensa como el asesor comercial que decide si vale la pena llamarlo.",
+            criteria=_NIVELES)}
+        async with AsyncTypeSafeClient(model=MODELO_JEV, timeout=10) as cliente:
+            async def uno(par):
+                pedido = {k: v for k, v in (par.get("pedido") or {}).items()
+                          if not str(k).startswith("_") and v not in (None, [], "")}
+                estado = {"pedido_del_agente": (par.get("texto") or "")[:1500],
+                          "pedido_estructurado": json.dumps(pedido, ensure_ascii=False, default=str),
+                          "inmueble": par.get("inmueble") or ""}
+                async with sem:
+                    try:
+                        r = await cliente.system_one(state=estado, questions=q)
+                        return round(float(r.scores["encaje"].score), 2)
+                    except Exception:  # noqa: BLE001 — sin grado, el lead se muestra
+                        return None
+            return await asyncio.gather(*(uno(p) for p in pares))
+
+    try:
+        return list(asyncio.run(_correr()))
+    except Exception:  # noqa: BLE001
+        return [None] * len(pares)
