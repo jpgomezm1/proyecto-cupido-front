@@ -1,9 +1,10 @@
 """
-Vista de constructora (piloto Conaltura): su inventario y los pedidos que le encajan, con contacto.
+Vista de constructora (piloto Conaltura): sus proyectos, las tipologías y los leads (pedidos que encajan).
 
-    GET /api/chat/constructora/inventario[?refrescar=1]   → inmuebles con cuántos pedidos les encajan
-    GET /api/chat/constructora/inmuebles/<id>             → el inmueble y sus pedidos (porcentaje + contacto)
-    PUT /api/chat/constructora/inmuebles/<id>/precio      {precio} → el precio de esa tipología
+    GET /api/chat/constructora/proyectos[?refrescar=1]      → proyectos con galería, tipologías y conteo de leads
+    GET /api/chat/constructora/proyectos/<slug>             → un proyecto con sus leads (encaje, contacto, estado)
+    PUT /api/chat/constructora/inmuebles/<id>/precio        {precio} → el precio de una tipología
+    PUT /api/chat/constructora/leads/<pedido_id>            {estado, nota?} → en qué va el lead
 
 Solo para cuentas con `chat_users.constructora_id`. La lógica vive en `constructora_service.py`.
 """
@@ -28,19 +29,19 @@ def _manejar(fn, contexto: str):
         return jsonify({"success": False, "error": "Error en el servidor"}), 500
 
 
-@constructora_bp.route('/inventario', methods=['GET'])
+@constructora_bp.route('/proyectos', methods=['GET'])
 @require_chat_auth
-def inventario():
+def proyectos():
     uid = request.chat_user['id']
-    return _manejar(lambda: constructora_service.inventario(uid, refrescar=request.args.get('refrescar') == '1'),
-                    'inventario')
+    return _manejar(lambda: constructora_service.proyectos(uid, refrescar=request.args.get('refrescar') == '1'),
+                    'proyectos')
 
 
-@constructora_bp.route('/inmuebles/<int:prop_id>', methods=['GET'])
+@constructora_bp.route('/proyectos/<slug>', methods=['GET'])
 @require_chat_auth
-def inmueble(prop_id):
+def proyecto(slug):
     uid = request.chat_user['id']
-    return _manejar(lambda: constructora_service.inmueble(uid, prop_id), 'inmueble')
+    return _manejar(lambda: constructora_service.proyecto(uid, slug), 'proyecto')
 
 
 @constructora_bp.route('/inmuebles/<int:prop_id>/precio', methods=['PUT'])
@@ -49,3 +50,12 @@ def precio(prop_id):
     uid = request.chat_user['id']
     body = request.get_json(silent=True) or {}
     return _manejar(lambda: constructora_service.poner_precio(uid, prop_id, body.get('precio')), 'precio')
+
+
+@constructora_bp.route('/leads/<int:pedido_id>', methods=['PUT'])
+@require_chat_auth
+def lead(pedido_id):
+    uid = request.chat_user['id']
+    body = request.get_json(silent=True) or {}
+    return _manejar(lambda: constructora_service.marcar_lead(uid, pedido_id, body.get('estado'), body.get('nota')),
+                    'lead')

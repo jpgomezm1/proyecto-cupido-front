@@ -26,3 +26,17 @@ def test_cruza_pedidos_cargados_sin_bd():
     r = cs.buscar_compradores(None, FICHA, filas=[_pedido(1, encaja), _pedido(2, no_encaja)], limit=5)
     assert [c["pedido_id"] for c in r["compradores"]] == [1]
     assert r["conteos"]["mejor"] == r["compradores"][0]["score"] >= cs.PUNTAJE_MINIMO
+
+
+def test_muy_por_debajo_del_presupuesto_no_encaja():
+    crit = {"tipos": ["apartamento"], "zonas": ["El Poblado"], "ciudades": ["Medellín"], "presupuesto_max": 1_700_000_000}
+    _, _, descartado = cs.puntuar({**FICHA, "precio": 365_000_000}, crit)
+    assert descartado
+    puntaje, razones, descartado = cs.puntuar({**FICHA, "precio": 1_000_000_000}, crit)
+    assert not descartado and any(r["criterio"] == "presupuesto" and r["ok"] is None for r in razones)
+
+
+def test_por_debajo_del_minimo_no_encaja():
+    crit = {"tipos": ["apartamento"], "ciudades": ["Medellín"], "presupuesto_min": 1_200_000_000,
+            "presupuesto_max": 1_500_000_000}
+    assert cs.puntuar(FICHA, crit)[2]

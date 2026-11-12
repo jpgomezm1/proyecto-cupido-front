@@ -355,11 +355,20 @@ def puntuar(ficha: Dict[str, Any], c: Dict[str, Any]) -> Tuple[int, List[Dict[st
     # Presupuesto (25)
     precio, pmax, pmin = ficha.get("precio"), c.get("presupuesto_max"), c.get("presupuesto_min")
     posibles += 25
+    if precio and pmin and precio < pmin * 0.75:
+        return 0, [], True            # busca desde un precio que este inmueble no alcanza
     if precio and pmax:
         if precio > pmax * 1.3:
             return 0, [], True
-        if precio <= pmax * 1.05 and (not pmin or precio >= pmin * 0.75):
-            puntos += 25 if precio >= pmax * 0.6 else 15
+        # Muy por debajo de su presupuesto es otro segmento: quien busca hasta $1.700 M no compra uno de $365 M
+        # (feedback Conaltura, 11-nov-2026).
+        if precio < pmax * 0.5:
+            return 0, [], True
+        if precio < pmax * 0.65:
+            puntos += 8
+            razon("presupuesto", None, f"Muy por debajo de su presupuesto: hasta {format_cop(pmax)}")
+        elif precio <= pmax * 1.05:
+            puntos += 25
             razon("presupuesto", True, f"Hasta {format_cop(pmax)}")
         elif precio <= pmax * 1.15:
             puntos += 12
@@ -515,7 +524,10 @@ def _dias(fecha) -> int:
 
 
 def _frescura(fecha) -> float:
-    d = _dias(fecha)
+    return _frescura_dias(_dias(fecha))
+
+
+def _frescura_dias(d: int) -> float:
     return 1.0 if d <= 14 else 0.92 if d <= 30 else 0.8 if d <= 60 else 0.65
 
 
