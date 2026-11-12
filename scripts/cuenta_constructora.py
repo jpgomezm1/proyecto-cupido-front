@@ -9,6 +9,7 @@ privado. Sin --aplicar solo muestra lo que haría.
     venv/Scripts/python scripts/cuenta_constructora.py --email ana@conaltura.com --nombre "Ana Pérez"
     venv/Scripts/python scripts/cuenta_constructora.py --email ana@conaltura.com --nombre "Ana Pérez" --aplicar
     venv/Scripts/python scripts/cuenta_constructora.py --lista
+    venv/Scripts/python scripts/cuenta_constructora.py --email nuevo@x.com --nombre "Ana" --correo-anterior viejo@x.com --clave '…' --aplicar
 """
 import argparse
 import io
@@ -36,6 +37,8 @@ def main() -> None:
     ap.add_argument("--constructora", type=int, default=1, help="id en `constructoras` (1 = Conaltura)")
     ap.add_argument("--aplicar", action="store_true")
     ap.add_argument("--lista", action="store_true")
+    ap.add_argument("--clave", help="clave elegida (mín. 8); sin ella se genera una")
+    ap.add_argument("--correo-anterior", help="cambia el correo de esa cuenta por --email")
     a = ap.parse_args()
 
     with get_db() as db:
@@ -55,17 +58,31 @@ def main() -> None:
         c = fetch_one(cur, "SELECT id, nombre FROM constructoras WHERE id = %s AND activa", (a.constructora,))
         if not c:
             ap.error(f"no hay una constructora activa con id {a.constructora}")
+        if a.clave is not None and len(a.clave) < 8:
+            ap.error("la clave debe tener al menos 8 caracteres")
         uid = scalar(cur, "SELECT id FROM chat_users WHERE lower(email) = %s", (email,))
-        verbo = ("Ligo la cuenta existente " if a.aplicar else "Ligaría la cuenta existente ") + str(uid) if uid             else ("Creo una cuenta nueva" if a.aplicar else "Crearía una cuenta nueva")
-        print(f"{verbo}: "
-              f"{a.nombre} <{email}> → {c['nombre']}")
+        if a.correo_anterior:
+            if uid:
+                ap.error(f"{email} ya tiene una cuenta (id {uid})")
+            uid = scalar(cur, "SELECT id FROM chat_users WHERE lower(email) = %s AND constructora_id IS NOT NULL",
+                         (a.correo_anterior.strip().lower(),))
+            if not uid:
+                ap.error(f"no hay una cuenta de constructora con el correo {a.correo_anterior}")
+        if uid:
+            verbo = f"{'Actualizo' if a.aplicar else 'Actualizaría'} la cuenta {uid}"
+        else:
+            verbo = "Creo una cuenta nueva" if a.aplicar else "Crearía una cuenta nueva"
+        print(f"{verbo}: {a.nombre} <{email}> → {c['nombre']}")
         if not a.aplicar:
             print("Vista previa: agrega --aplicar para hacerlo.")
             return
-        clave = secrets.token_urlsafe(9)
+        clave = a.clave or secrets.token_urlsafe(9)
         if uid:
             cur.execute("""UPDATE chat_users SET constructora_id = %s, password_hash = crypt(%s, gen_salt('bf')),
-                           activo = TRUE WHERE id = %s""", (c["id"], clave, uid))
+                           activo = TRUE, email = %s, nombre = %s WHERE id = %s""",
+                        (c["id"], clave, email, a.nombre.strip(), uid))
+            # Las sesiones abiertas con la clave anterior se cierran.
+            cur.execute("UPDATE chat_user_sessions SET activa = FALSE WHERE user_id = %s", (uid,))
         else:
             # Términos: los aceptó la constructora al firmar el piloto; no se le piden en la app.
             uid = scalar(cur, """
@@ -76,6 +93,9 @@ def main() -> None:
             """, (email, a.nombre.strip(), clave, c["id"]))
         db.conn.commit()
 
+    if a.clave:
+        print(f"Cuenta lista (id {uid}, {c['nombre']}): entra con {email} y la clave que elegiste.")
+        return
     destino = os.path.join(RAIZ, "logs", f"constructora_{email.replace('@', '_at_')}.txt")
     os.makedirs(os.path.dirname(destino), exist_ok=True)
     with open(destino, "w", encoding="utf-8") as f:
