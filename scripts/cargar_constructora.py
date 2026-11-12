@@ -80,6 +80,7 @@ def filas(data: dict) -> list:
                 f"{'Tipología ' + t['codigo'] if t.get('codigo') else tipo}: {_num(area)} m² construidos{privada}"
                 + (f", {', '.join(espacios)}." if espacios else "."),
                 ("Zonas comunes: " + ", ".join(p["amenidades"]) + ".") if p.get("amenidades") else None,
+                f"Entrega: {t.get('entrega') or p['entrega']}." if (t.get("entrega") or p.get("entrega")) else None,
                 # El precio es el oficial de la tipología (no un «desde»): el de la lista de precios si la
                 # tipología lo trae (`precio`, total con parqueadero y útil), si no el de la web del proyecto.
                 _linea_precio(p, t),
