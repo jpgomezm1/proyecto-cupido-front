@@ -6,8 +6,8 @@ Carga el inventario de una constructora (piloto Conaltura) desde un JSON: un inm
     venv/Scripts/python scripts/cargar_constructora.py scripts/data/conaltura_inventario.json --aplicar --quitar-demo
 
 - `codigo_propiedad` estable (CONALTURA-<proyecto>-<tipo>): correrlo otra vez actualiza, no duplica.
-- El precio de cada tipología arranca en el «desde» del proyecto; el que ponga la constructora en su vista
-  (`campos_editados` con 'precio') no lo pisa un cargue nuevo (`insert_property`).
+- El precio es el oficial que publica la constructora; si lo cambia en su vista (`campos_editados` con
+  'precio'), un cargue nuevo no lo pisa (`insert_property`).
 - El contacto que reciben los agentes (sin llave) es la línea de ventas del JSON (`ventas.telefono`).
 - Las tipologías que ya no vienen en el JSON quedan inactivas.
 - `--quitar-demo`: borra los 29 inmuebles inventados del portal de 2026-07 (origen Constructora_Portal).
@@ -64,9 +64,9 @@ def filas(data: dict) -> list:
                 f"{'Tipología ' + t['codigo'] if t.get('codigo') else tipo}: {_num(area)} m² construidos{privada}"
                 + (f", {', '.join(espacios)}." if espacios else "."),
                 ("Zonas comunes: " + ", ".join(p["amenidades"]) + ".") if p.get("amenidades") else None,
-                f"Precio desde {format_cop(p['precio_desde'])} en el proyecto"
-                + (f" ({p['nota_precio'].strip('* ')})" if p.get("nota_precio") else "")
-                + ". El precio de esta tipología lo confirma la sala de ventas.",
+                # El precio de la web es el oficial de la tipología (no un «desde»).
+                f"Precio: {format_cop(p['precio_desde'])}"
+                + (f" ({p['nota_precio'].split(' - ')[0].strip('* ').lower()})" if p.get("nota_precio") else "") + ".",
             ] if x)
             imgs = (p.get("fotos") or [])[:1] + ([t["plano"]] if t.get("plano") else []) + (p.get("fotos") or [])[1:14]
             out.append({
