@@ -56,7 +56,8 @@ def main() -> None:
         if not c:
             ap.error(f"no hay una constructora activa con id {a.constructora}")
         uid = scalar(cur, "SELECT id FROM chat_users WHERE lower(email) = %s", (email,))
-        print(f"{'Ligaría la cuenta existente ' + str(uid) if uid else 'Crearía una cuenta nueva'}: "
+        verbo = ("Ligo la cuenta existente " if a.aplicar else "Ligaría la cuenta existente ") + str(uid) if uid             else ("Creo una cuenta nueva" if a.aplicar else "Crearía una cuenta nueva")
+        print(f"{verbo}: "
               f"{a.nombre} <{email}> → {c['nombre']}")
         if not a.aplicar:
             print("Vista previa: agrega --aplicar para hacerlo.")
