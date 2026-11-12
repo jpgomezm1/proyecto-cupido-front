@@ -38,6 +38,22 @@ def _num(v):
     return f"{v:g}".replace(".", ",") if isinstance(v, (int, float)) else str(v)
 
 
+def _precio(p: dict, t: dict) -> int:
+    return int(t.get("precio") or p["precio_desde"])
+
+
+def _linea_precio(p: dict, t: dict) -> str:
+    if t.get("precio") and t.get("precio_apto"):
+        partes = [f"apartamento {format_cop(t['precio_apto'])}"]
+        if t.get("precio_parqueadero"):
+            partes.append(f"parqueadero {format_cop(t['precio_parqueadero'])}")
+        if t.get("precio_util"):
+            partes.append(f"cuarto útil {format_cop(t['precio_util'])}")
+        return f"Precio: {format_cop(t['precio'])} ({' + '.join(partes)})."
+    return (f"Precio: {format_cop(_precio(p, t))}"
+            + (f" ({p['nota_precio'].split(' - ')[0].strip('* ').lower()})" if p.get("nota_precio") else "") + ".")
+
+
 def filas(data: dict) -> list:
     nombre_c = data["constructora"]
     ventas = data.get("ventas") or {}
@@ -64,9 +80,9 @@ def filas(data: dict) -> list:
                 f"{'Tipología ' + t['codigo'] if t.get('codigo') else tipo}: {_num(area)} m² construidos{privada}"
                 + (f", {', '.join(espacios)}." if espacios else "."),
                 ("Zonas comunes: " + ", ".join(p["amenidades"]) + ".") if p.get("amenidades") else None,
-                # El precio de la web es el oficial de la tipología (no un «desde»).
-                f"Precio: {format_cop(p['precio_desde'])}"
-                + (f" ({p['nota_precio'].split(' - ')[0].strip('* ').lower()})" if p.get("nota_precio") else "") + ".",
+                # El precio es el oficial de la tipología (no un «desde»): el de la lista de precios si la
+                # tipología lo trae (`precio`, total con parqueadero y útil), si no el de la web del proyecto.
+                _linea_precio(p, t),
             ] if x)
             imgs = (p.get("fotos") or [])[:1] + ([t["plano"]] if t.get("plano") else []) + (p.get("fotos") or [])[1:14]
             out.append({
@@ -74,8 +90,8 @@ def filas(data: dict) -> list:
                 "fuente": "Constructora",
                 "url": f"{FRONTEND}/propiedad/{codigo}",
                 "titulo": titulo,
-                "precio": int(p["precio_desde"]),
-                "precio_texto": format_cop(p["precio_desde"]),
+                "precio": _precio(p, t),
+                "precio_texto": format_cop(_precio(p, t)),
                 "tipo_propiedad": tipo,
                 "tipo_negocio": "Venta",
                 "estado": "Disponible",
@@ -129,7 +145,19 @@ def main() -> None:
               f"{x['habitaciones'] or '-'} hab {x['banos'] or '-'} b  {x['total_imagenes'] or 0} fotos")
     print(f"{len(props)} tipologías de {len(data['proyectos'])} proyectos → constructora {cid}")
     if not tel:
-        print("Falta la línea de ventas (--telefono 3XXXXXXXXX o ventas.telefono en el JSON): es el contacto que reciben los agentes.")
+        # Sin --telefono: la línea de ventas que ya tiene cargada (así un recargue de precios no la pide).
+        with DatabaseManager() as db:
+            db.cursor.execute("""SELECT agente_captador_telefono AS t FROM propiedades
+                                 WHERE constructora_id = %s AND activa AND agente_captador_telefono IS NOT NULL
+                                 ORDER BY id LIMIT 1""", (cid,))
+            r = db.cursor.fetchone()
+        tel = (r or {}).get("t")
+        if tel:
+            data.setdefault("ventas", {})["telefono"] = tel
+            props = filas(data)
+            print(f"Línea de ventas: la que ya está cargada (…{''.join(ch for ch in tel if ch.isdigit())[-4:]}).")
+        else:
+            print("Falta la línea de ventas (--telefono 3XXXXXXXXX o ventas.telefono en el JSON): es el contacto que reciben los agentes.")
     if not a.aplicar:
         print("Vista previa: agrega --aplicar para cargarlas.")
         return
