@@ -133,8 +133,9 @@ def main() -> None:
     if not a.aplicar:
         print("Vista previa: agrega --aplicar para cargarlas.")
         return
-    if not tel:
-        sys.exit("Sin línea de ventas no se carga.")
+    from src.services.suscripcion_service import contacto_usable
+    if not contacto_usable(tel):
+        sys.exit(f"La línea de ventas «{tel}» no es un celular válido: no se carga.")
 
     with DatabaseManager() as db:
         cur = db.cursor
@@ -147,7 +148,10 @@ def main() -> None:
             if not pid:
                 sys.exit(f"No se pudo guardar {x['codigo_propiedad']}: no sigo.")
             ids.append(pid)
-        cur.execute("UPDATE propiedades SET constructora_id = %s, activa = TRUE WHERE id = ANY(%s)", (cid, ids))
+        # La línea de ventas siempre se actualiza (insert_property conserva el captador de una fila existente).
+        cur.execute("""UPDATE propiedades SET constructora_id = %s, activa = TRUE, agente_captador_telefono = %s,
+                              telefono = %s, asesor = %s WHERE id = ANY(%s)""",
+                    (cid, tel, tel, (data.get("ventas") or {}).get("nombre") or f"Sala de ventas {data['constructora']}", ids))
         cur.execute("""UPDATE propiedades SET activa = FALSE
                        WHERE constructora_id = %s AND origen = 'Constructora' AND NOT (id = ANY(%s)) AND activa""",
                     (cid, ids))
