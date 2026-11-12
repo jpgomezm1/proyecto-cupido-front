@@ -77,3 +77,22 @@ def test_inmueble_corto_para_jev():
                           "habitaciones": 2, "banos": 2, "parqueaderos": 1}]}
     t = cons._inmueble_corto(pr, 7)
     assert "Loma de San José, Sabaneta" in t and "55 m²" in t and "Conaltura" in t
+
+
+# ── lo que exige el pedido, visible antes de la llave (feedback 12-nov) ───
+
+def test_resumen_trae_los_requisitos_del_pedido():
+    c = {"tipos": ["apartamento"], "zonas": ["El Poblado"], "antiguedad_max_anios": 5, "estados": ["remodelado", "nuevo"],
+         "exigencias": ["piscina", "salón social"], "excluye": ["cuarto_servicio"]}
+    r = cs.resumen_pedido(c)
+    assert "máx. 5 años de construido" in r and "remodelado o nuevo" in r
+    assert "con piscina y salón social" in r and "sin cuarto de servicio" in r
+
+
+def test_antiguedad_contra_el_ano_del_inmueble():
+    crit = {"tipos": ["apartamento"], "zonas": ["El Poblado"], "ciudades": ["Medellín"], "antiguedad_max_anios": 5}
+    _, raz, _ = cs.puntuar({**FICHA, "ano": 2008}, crit)
+    fila = next(f for f in cs.detalle_encaje({**FICHA, "ano": 2008}, crit, raz) if f["criterio"] == "Antigüedad")
+    assert fila["estado"] == "no" and fila["tuyo"] == "Construido en 2008"
+    _, raz, _ = cs.puntuar(FICHA, crit)   # sin año: por confirmar
+    assert next(r for r in raz if r["criterio"] == "antiguedad")["ok"] is None

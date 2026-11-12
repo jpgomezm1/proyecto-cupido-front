@@ -116,6 +116,7 @@ def _ficha_desde_propiedad(p: Dict[str, Any], origen: str = "fynder") -> Dict[st
         "area_m2": float(p["area_construida"]) if p.get("area_construida") else (
             float(p["area_m2"]) if p.get("area_m2") else None),
         "amenidades": amen,
+        "ano": int(p["ano_construccion"]) if p.get("ano_construccion") else None,
         "texto": " ".join(str(p.get(k) or "") for k in ("titulo", "descripcion", "descripcion_ai")),
         "imagen": p.get("imagen_principal") or _primera_imagen(p.get("imagenes_urls")),
         "url_origen": p.get("url") or p.get("url_original"),
@@ -279,7 +280,49 @@ def resumen_pedido(c: Dict[str, Any], presupuesto: Optional[float] = None) -> st
         pmin = c.get("presupuesto_min")
         partes.append(f"{_millones(pmin)} a {_millones(pmax)}" if pmin and float(pmin) < float(pmax)
                       else f"hasta {_millones(pmax)}")
-    return " · ".join(partes)
+    return " · ".join(partes + requisitos_pedido(c))
+
+
+_ESTADOS = {"nuevo": "nuevo", "remodelado": "remodelado", "para_remodelar": "para remodelar", "sobre_planos": "sobre planos",
+            "usado": "usado"}
+
+
+def _caract(x: Any) -> str:
+    """«cuarto_servicio» → «cuarto de servicio» (las etiquetas del buscador)."""
+    from src.services.busqueda import _ETIQUETAS_CARACT
+    return str(_ETIQUETAS_CARACT.get(str(x), str(x).replace("_", " "))).lower()
+
+
+def requisitos_pedido(c: Dict[str, Any], tope: int = 5) -> List[str]:
+    """Lo que el pedido exige además de lo básico, desde sus criterios (nunca el texto del grupo).
+    Feedback 12-nov: un agente gastó una llave en un pedido que pedía «máximo 5 años» y su edificio era
+    más viejo; ese dato estaba en los criterios pero no se mostraba antes de abrir el contacto."""
+    out: List[str] = []
+    if c.get("antiguedad_max_anios"):
+        n = int(c["antiguedad_max_anios"])
+        out.append(f"máx. {n} {'año' if n == 1 else 'años'} de construido")
+    est = [_ESTADOS.get(e, str(e).replace("_", " ")) for e in c.get("estados") or []]
+    if est:
+        out.append(_lista(est, "o"))
+    if c.get("area_max"):
+        out.append(f"hasta {int(c['area_max'])} m²")
+    if c.get("banos_min"):
+        out.append(f"{c['banos_min']}+ baños")
+    if c.get("parqueaderos_min"):
+        out.append(f"{c['parqueaderos_min']}+ parq.")
+    if c.get("piso_min"):
+        out.append(f"desde piso {c['piso_min']}")
+    if c.get("piso_max"):
+        out.append(f"hasta piso {c['piso_max']}")
+    oblig = c.get("exigencias") or c.get("obligatorias") or []
+    if oblig:
+        out.append("con " + _lista([_caract(x) for x in oblig], "y", 3))
+    exc = c.get("excluye") or []
+    if exc:
+        out.append("sin " + _lista([_caract(x) for x in exc], "ni", 2))
+    if c.get("zonas_excluidas"):
+        out.append("no en " + _lista(c["zonas_excluidas"], "ni", 2))
+    return out[:tope]
 
 
 def _municipios_pedidos(c: Dict[str, Any]) -> List[str]:
@@ -435,7 +478,12 @@ def puntuar(ficha: Dict[str, Any], c: Dict[str, Any]) -> Tuple[int, List[Dict[st
             razon("exigencias", t, e)
         puntos += 8 * (cumplidas / min(len(exig), 5)) if exig else 0
     for ex in (c.get("excluye") or [])[:3]:
-        razon("excluye", None, f"No {ex}")
+        razon("excluye", None, f"No {_caract(ex)}")
+    if c.get("antiguedad_max_anios"):
+        from datetime import date
+        n = int(c["antiguedad_max_anios"])
+        ano = ficha.get("ano")
+        razon("antiguedad", (date.today().year - int(ano)) <= n if ano else None, f"Máximo {n} años de construido")
 
     puntaje = int(round(100 * puntos / posibles)) if posibles else 0
     # La zona y el presupuesto mandan: sin zona no pasa de 55
@@ -565,7 +613,7 @@ def puntuar_pedido(ficha: Dict[str, Any], crit: Dict[str, Any]) -> Tuple[int, Li
 
 _ETIQUETA_CRITERIO = {"tipo": "Tipo", "zona": "Zona", "presupuesto": "Precio", "habitaciones": "Habitaciones",
                       "banos": "Baños", "parqueaderos": "Parqueaderos", "area": "Área", "exigencias": "Pide",
-                      "excluye": "No quiere"}
+                      "excluye": "No quiere", "antiguedad": "Antigüedad"}
 
 
 def _tuyo(criterio: str, ficha: Dict[str, Any]) -> Optional[str]:
@@ -577,6 +625,8 @@ def _tuyo(criterio: str, ficha: Dict[str, Any]) -> Optional[str]:
         return (ficha.get("tipo") or "").capitalize() or None
     if criterio == "area":
         return f"{int(ficha['area_m2'])} m²" if ficha.get("area_m2") else None
+    if criterio == "antiguedad":
+        return f"Construido en {ficha['ano']}" if ficha.get("ano") else None
     if criterio in ("habitaciones", "banos", "parqueaderos"):
         v = ficha.get(criterio)
         return str(v) if v is not None else None
