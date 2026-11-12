@@ -411,6 +411,15 @@ def _contacto_salida(contacto: Dict[str, Any]) -> Dict[str, Any]:
             "agencia": contacto.get("agencia")}
 
 
+def _de_constructora(cur, propiedad_id: int) -> bool:
+    try:
+        return bool(scalar(cur, """SELECT 1 FROM propiedades p JOIN constructoras c ON c.id = p.constructora_id
+                                   WHERE p.id = %s AND c.activa""", (propiedad_id,)))
+    except Exception:  # noqa: BLE001 — sin la columna, como cualquier inmueble
+        cur.connection.rollback()
+        return False
+
+
 def _evaluar(cur, usuario: Dict[str, Any], tipo: str, ref) -> Dict[str, Any]:
     """
     Todo lo que se puede decidir sin HTTP ni cobro. Devuelve
@@ -454,6 +463,10 @@ def _evaluar(cur, usuario: Dict[str, Any], tipo: str, ref) -> Dict[str, Any]:
 
     if tipo == "propiedad" and r.get("activa") is False:
         return _error("no_disponible", "Este inmueble ya no está disponible. No se cobra.")
+
+    # Inventario de una constructora (piloto Conaltura): su línea de ventas no gasta llave.
+    if tipo == "propiedad" and _de_constructora(cur, r["ref_id"]):
+        return {"r": r, "existente": existente, "costo": 0, "motivo_gratis": "constructora", "tel10": tel10}
 
     if tipo == "pedido":
         if r.get("estado") == "retirado":

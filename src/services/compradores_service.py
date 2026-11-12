@@ -659,7 +659,12 @@ def contexto_compradores(candidatos: List[tuple]) -> Dict[str, Any]:
 
 
 def buscar_compradores(cur, ficha: Dict[str, Any], user_id: Optional[int] = None,
-                       dias: int = DIAS_PEDIDOS, limit: int = 15) -> Dict[str, Any]:
+                       dias: int = DIAS_PEDIDOS, limit: int = 15,
+                       filas: Optional[List[Dict[str, Any]]] = None) -> Dict[str, Any]:
+    """`filas`: los pedidos ya cargados (sin filtrar por precio ni colegas) para cruzar muchos inmuebles con
+    una sola consulta (constructora_service)."""
+    if filas is not None:
+        return _cruzar(cur, ficha, filas, user_id, limit)
     precio = ficha.get("precio")
     condiciones = ["p.criterios IS NOT NULL", "p.fecha_captura > NOW() - make_interval(days => %s)",
                    "p.estado NOT IN ('retirado', 'reemplazado')"]
@@ -680,7 +685,11 @@ def buscar_compradores(cur, ficha: Dict[str, Any], user_id: Optional[int] = None
         FROM pedidos p
         WHERE {' AND '.join(condiciones)}
     """, params)
+    return _cruzar(cur, ficha, filas, user_id, limit)
 
+
+def _cruzar(cur, ficha: Dict[str, Any], filas: List[Dict[str, Any]], user_id: Optional[int],
+            limit: int) -> Dict[str, Any]:
     candidatos = []
     for f in filas:
         crit = f["criterios"] if isinstance(f["criterios"], dict) else {}
@@ -705,7 +714,8 @@ def buscar_compradores(cur, ficha: Dict[str, Any], user_id: Optional[int] = None
     resumen = {"recientes": sum(1 for c in candidatos if _dias(c[1].get("fecha_captura")) <= DIAS_RECIENTE),
                "perfecto": sum(1 for c in candidatos if c[0] >= 90), "todos": len(candidatos),
                "bien": sum(1 for c in candidatos if c[0] >= 75),
-               "vale_la_pena": sum(1 for c in candidatos[TOP:] if _vale_la_pena(c))}
+               "vale_la_pena": sum(1 for c in candidatos[TOP:] if _vale_la_pena(c)),
+               "mejor": max((c[0] for c in candidatos), default=None)}
     top = candidatos[:limit]
 
     vistos = set()

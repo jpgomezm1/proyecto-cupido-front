@@ -45,7 +45,22 @@ def _salida(props: List[Dict]) -> List[Dict]:
             for k in ('lat', 'lng'):
                 if isinstance(p.get(k), (int, float)):
                     p[k] = round(float(p[k]), 3)  # ~100 m: la zona, no el edificio
+    _con_constructora(props)
     return para_cliente(props)
+
+
+def _con_constructora(props: List[Dict]) -> None:
+    """Inventario de una constructora (piloto Conaltura): su nombre y logo, y que el contacto no gasta llave."""
+    try:
+        from src.services import constructora_service
+        from src.services.db import get_db as _db
+        with _db() as db:
+            m = constructora_service.marcas(db.cursor, [p.get('id') for p in props])
+        for p in props:
+            if p.get('id') in m:
+                p['constructora'] = m[p['id']]
+    except Exception as e:  # noqa: BLE001 — sin la marca, la tarjeta de siempre
+        print(f"[properties] marca de constructora: {e}")
 
 
 def _telefono_propio_verificado() -> Optional[str]:

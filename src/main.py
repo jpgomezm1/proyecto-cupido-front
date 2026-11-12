@@ -50,6 +50,7 @@ from src.api.share_analytics import share_analytics_bp
 from src.api.feedback import feedback_bp
 from src.api.platform_costs import platform_costs_bp
 from src.api.suscripciones import suscripciones_chat_bp, suscripciones_admin_bp
+from src.api.constructora import constructora_bp
 from src.api.pagos import pagos_bp
 from src.api.registro import registro_bp
 from src.api.cuenta import cuenta_bp
@@ -240,6 +241,7 @@ app.register_blueprint(valorador_bp)
 app.register_blueprint(indice_bp)
 app.register_blueprint(admin_ventas_bp)
 app.register_blueprint(admin_instagram_bp)
+app.register_blueprint(constructora_bp)
 
 # Límites estrictos en lo que llama a la IA sin sesión (el chat del inmueble lo
 # usa el comprador en la página pública): por IP, para que no se pueda abusar.

@@ -75,7 +75,19 @@ def user_publico(user) -> dict:
         'telefono_verificado': bool(user.get('telefono_verificado')),
         'terminos_aceptados_at': terminos.isoformat() if terminos else None,
         'alertas_correo': _alertas_correo(user['id']),
+        'constructora': _constructora(user['id']),
     }
+
+
+def _constructora(user_id):
+    """{id, nombre, logo_url} si la cuenta es de una constructora (piloto Conaltura); None si no o sin la migración 083."""
+    try:
+        from src.services import constructora_service
+        from src.services.db import get_db
+        with get_db() as db:
+            return constructora_service.de_usuario(db.cursor, user_id)
+    except Exception:  # noqa: BLE001
+        return None
 
 
 def _alertas_correo(user_id) -> bool:
