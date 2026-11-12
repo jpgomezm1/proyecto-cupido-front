@@ -137,6 +137,7 @@ def get_properties():
     - min_price_m2: number (min price per m2)
     - max_price_m2: number (max price per m2)
     - below_zone_avg: string ('true') - below zone avg price/m2 (no date restriction)
+    - aliadas: string ('true') - solo el inventario de constructoras aliadas (constructoras activas)
     """
     db = None
     try:
@@ -165,6 +166,7 @@ def get_properties():
         min_price_m2 = request.args.get('min_price_m2')
         max_price_m2 = request.args.get('max_price_m2')
         below_zone_avg = request.args.get('below_zone_avg')
+        aliadas = request.args.get('aliadas')
         owner_phone = request.args.get('owner_phone')
         if owner_phone and not es_admin():
             # Filtrar por el teléfono de otro revelaría qué inmuebles tiene cada
@@ -289,6 +291,10 @@ def get_properties():
 
         if below_zone_avg and below_zone_avg.lower() == 'true':
             where_clause += " AND p.id IN (" + _BAJO_SU_ZONA + ")"
+
+        if aliadas and aliadas.lower() == 'true':
+            # Constructoras aliadas (piloto Conaltura): su inventario, con contacto sin llave.
+            where_clause += " AND p.constructora_id IN (SELECT id FROM constructoras WHERE activa)"
 
         if min_price_m2:
             where_clause += " AND p.area_construida > 0 AND (p.precio / p.area_construida) >= %s"
