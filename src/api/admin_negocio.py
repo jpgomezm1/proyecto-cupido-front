@@ -10,6 +10,7 @@ API del admin para el modelo actual (suscripción + llaves). Solo lectura.
     GET /api/admin/negocio/soporte              → solicitudes de soporte
     GET /api/admin/negocio/tablero?dias=30      → tablero de uso (base de Fynder)
     GET /api/admin/negocio/tablero/posthog      → tablero de uso (PostHog)
+    GET /api/admin/negocio/uso/embudo|funciones|agentes?dias= → Admin › Uso (uso_service)
 
 Protegido con el JWT del admin (`proteger_admin` en main.py): trae datos de
 contacto de agentes, que es lo que Fynder cobra.
@@ -323,6 +324,36 @@ def tablero_posthog():
         return _ok(posthog(_int('dias', 30, minimo=7, maximo=180)))
     except Exception as e:  # noqa: BLE001
         return _fallo(e, 'tablero_posthog')
+
+
+@admin_negocio_bp.route('/uso/embudo', methods=['GET'])
+def uso_embudo():
+    """Agentes registrados en el periodo (dias=0: todos) y hasta qué paso llegaron, con quién se quedó en cada uno."""
+    try:
+        from src.services.uso_service import embudo
+        return _ok(embudo(_int('dias', 90, minimo=0, maximo=3650)))
+    except Exception as e:  # noqa: BLE001
+        return _fallo(e, 'uso_embudo')
+
+
+@admin_negocio_bp.route('/uso/funciones', methods=['GET'])
+def uso_funciones():
+    """Cuántos agentes usan cada función y cuántas veces, contra el periodo anterior, y secciones más vistas."""
+    try:
+        from src.services.uso_service import funciones
+        return _ok(funciones(_int('dias', 30, minimo=7, maximo=180)))
+    except Exception as e:  # noqa: BLE001
+        return _fallo(e, 'uso_funciones')
+
+
+@admin_negocio_bp.route('/uso/agentes', methods=['GET'])
+def uso_agentes():
+    """Cada agente con su nivel de uso, lo que usó y, de PostHog, sesiones y minutos."""
+    try:
+        from src.services.uso_service import agentes
+        return _ok(agentes(_int('dias', 30, minimo=7, maximo=180)))
+    except Exception as e:  # noqa: BLE001
+        return _fallo(e, 'uso_agentes')
 
 
 @admin_negocio_bp.route('/vitrina/candidatos', methods=['GET'])
