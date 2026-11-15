@@ -39,3 +39,15 @@ def _limitar_clientes_ia() -> None:
 
 
 _limitar_clientes_ia()
+
+
+def _llave_con_respaldo() -> None:
+    # Llave principal (grants) con respaldo pago: src/core/llave_anthropic.py. Nunca rompe el arranque.
+    try:
+        from src.core.llave_anthropic import instalar
+        instalar()
+    except Exception as e:  # noqa: BLE001
+        print(f"[LLAVE-IA] no se pudo instalar el respaldo: {e}")
+
+
+_llave_con_respaldo()
