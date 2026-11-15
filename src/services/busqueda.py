@@ -1023,8 +1023,19 @@ def guia_sin_pedido(texto: str) -> str:
             "Si tienes un inmueble y quieres saber quién lo busca, pégame su link.")
 
 
-MENSAJE_ARRIENDO = ("Por ahora Fynder trabaja inmuebles en venta: los arriendos llegan pronto. "
-                    "Si tu cliente también compraría, cuéntame qué busca y su presupuesto.")
+MENSAJE_ARRIENDO = ("Por ahora Fynder trabaja solo inmuebles en venta; los arriendos llegan pronto y ya quedó "
+                    "anotado que lo pediste. Si tu cliente también compraría, cuéntame qué busca y su presupuesto.")
+
+# 15-nov-2026: «¿Hay apartamentos o casas en arriendo?» no lo leía la IA como búsqueda y Findy contestaba
+# «Cuéntame qué busca tu cliente». Si el mensaje habla de arriendo y no de compra, se responde de una
+# (y sin gastar IA). Cada pedido queda marcado (`arriendo: True` en la respuesta) para medir la demanda.
+_ARRIENDO = re.compile(r"\b(arriendo|arriendos|arrendar|alquiler|alquilar|en renta|para rentar|canon)\b", re.I)
+_COMPRA = re.compile(r"\b(venta|vender|vendo|compra|comprar|compro)\b", re.I)
+
+
+def pide_arriendo(texto: str) -> bool:
+    t = texto or ""
+    return bool(_ARRIENDO.search(t)) and not _COMPRA.search(t)
 
 
 def buscar_compat(texto: str, previo: Optional[Dict[str, Any]] = None, limite: int = 10,
@@ -1034,6 +1045,11 @@ def buscar_compat(texto: str, previo: Optional[Dict[str, Any]] = None, limite: i
     `propiedades` + match_score / match_reasons (lo que cumple) y `no_cumple`.
     El pedido estructurado va en criteria['pedido_v3'] para el siguiente turno.
     """
+    if pedido is None and pide_arriendo(texto):
+        print("[BUSQUEDA-V3] pidieron arriendo")
+        return {"success": True, "results": [], "total_found": 0,
+                "criteria": {"pedido_v3": previo} if previo else {},
+                "search_type": "no_es_busqueda", "mensaje_usuario": MENSAJE_ARRIENDO, "arriendo": True}
     try:
         r = buscar(texto, previo=previo, limite=limite, reordenar=REORDENAR, pedido=pedido)
     except Exception as e:  # noqa: BLE001 — la IA no pudo leer el pedido
@@ -1050,7 +1066,7 @@ def buscar_compat(texto: str, previo: Optional[Dict[str, Any]] = None, limite: i
     if r["tipo"] == "arriendo":
         print("[BUSQUEDA-V3] pidieron arriendo")   # se cuenta en los logs: ¿cuántos lo piden?
         return {"success": True, "results": [], "total_found": 0, "criteria": criteria,
-                "search_type": "no_es_busqueda", "mensaje_usuario": MENSAJE_ARRIENDO}
+                "search_type": "no_es_busqueda", "mensaje_usuario": MENSAJE_ARRIENDO, "arriendo": True}
     filas: Dict[Any, Dict[str, Any]] = {}
     ids = [x["id"] for x in r["resultados"]]
     if ids:
