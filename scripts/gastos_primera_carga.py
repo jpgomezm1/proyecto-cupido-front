@@ -31,12 +31,12 @@ def main() -> None:
     filas = json.load(open(a.historial_anthropic, encoding="utf-8")) if a.historial_anthropic else []
     usd = sum(float(f["usd"]) for f in filas if f.get("api_key") in llaves)
     print(f"Historial de Anthropic: {len(filas)} filas · llaves {llaves} · US$ {usd:,.2f}")
-    print(f"Estimados de lo que no tiene factura: US$ {sum(x[4] for x in gs.ESTIMADOS_FALTANTES):,.2f}")
-    for ref, fecha, prov, concepto, v in gs.ESTIMADOS_FALTANTES:
-        print(f"  {fecha}  {prov:<10} US$ {v:7.2f}  {concepto}")
+    print(f"Anthropic 11-jul–8-oct (otra cuenta): registro de uso × {gs.FACTOR_REAL}")
     if not a.aplicar:
         print("Vista previa: agrega --aplicar para escribir en la base.")
         return
+    import datetime as dt
+    print("TRM:", gs._bajar_trm(gs.DESDE - dt.timedelta(days=7), dt.date.today()), "días")
     if filas:
         print("Anthropic oficial:", gs.cargar_historial_anthropic(filas, llaves))
     print("Estimados de lo que no tiene factura:", gs.cargar_estimados_faltantes())

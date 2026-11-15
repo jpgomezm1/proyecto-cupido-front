@@ -178,8 +178,11 @@ def _cargar_ia(cur, nombre: str, clave: str, oficial: Optional[Dict[dt.date, flo
                 _upsert(cur, dia, nombre, f"Uso de {nombre} (llaves de Fynder)", "api", f"{clave}:{dia}", monto_usd=round(usd, 4))
                 cur.execute("DELETE FROM gastos_operacion WHERE referencia = %s", (f"{clave}-est:{dia}",))
                 n["api"] += 1
+    tope = CUBIERTO_HASTA.get(clave)
+    if tope:
+        cur.execute("DELETE FROM gastos_operacion WHERE referencia LIKE %s AND fecha <= %s", (f"{clave}-est:%", tope))
     for dia, usd in estimado.items():
-        if dia < DESDE or usd <= 0:
+        if dia < DESDE or usd <= 0 or (tope and dia <= tope):
             continue
         if fetch_one(cur, "SELECT 1 AS x FROM gastos_operacion WHERE referencia = %s", (f"{clave}:{dia}",)):
             continue
@@ -237,6 +240,7 @@ def sincronizar(completo: bool = False) -> Dict[str, Any]:
                         "openai": "api" if openai_of is not None else "estimado"},
         }
         db.conn.commit()
+    res["trm_recalculados"] = recalcular_trm()
     print(f"[GASTOS] {res}")
     return res
 
@@ -369,24 +373,49 @@ def cargar_historial_anthropic(filas: List[Dict[str, Any]], llaves: List[str]) -
     return {"dias": len(por_dia), "usd": round(sum(por_dia.values()), 2), **n}
 
 
-# Lo que no tiene factura en el sistema (15-nov-2026): Anthropic del 11-jul al 8-oct salió de otra cuenta y
-# OpenAI no tiene registro antes del 16-oct. Se estima con el consumo medido después, prorrateado por día.
-# Del 8-ago al 12-oct la captura de los grupos estuvo caída: esos días solo cuenta lo que no es captura (28 %).
-ESTIMADOS_FALTANTES = [
-    # (referencia, fecha del cargo, proveedor, concepto, US$)
-    ("est:anthropic:2026-07", "2026-07-31", "Anthropic", "Estimado 11–31 jul (otra cuenta): 21 días × US$2,57", 53.97),
-    ("est:anthropic:2026-08", "2026-08-31", "Anthropic", "Estimado ago (otra cuenta): 7 días × US$2,57 + 24 sin captura × US$0,71", 35.03),
-    ("est:anthropic:2026-09", "2026-09-30", "Anthropic", "Estimado sep (otra cuenta): 30 días sin captura × US$0,71", 21.30),
-    ("est:anthropic:2026-10", "2026-10-08", "Anthropic", "Estimado 1–8 oct (otra cuenta): 8 días sin captura × US$0,71", 5.68),
-    ("est:openai:2026-07-10", "2026-10-15", "OpenAI", "Estimado 11-jul–15-oct: embeddings, ~US$0,10 al mes", 0.35),
-]
+# Lo que no tiene factura en el sistema (15-nov-2026). Anthropic del 11-jul al 8-oct salió de otra cuenta: se
+# estima con el registro de uso de esos días (ai_usage_log) por FACTOR_REAL, la relación entre la factura real y
+# lo registrado del 9 al 31 de oct (US$71,74 contra ~US$32: el registro no veía el caché ni todas las llamadas).
+# Esos días no llevan además el estimado diario del registro (sería contarlos dos veces).
+FACTOR_REAL = float(os.getenv("FYNDER_GASTOS_FACTOR_REAL", "2.25"))
+CUBIERTO_HASTA = {"anthropic": dt.date(2026, 10, 8)}   # hasta aquí lo cubre el estimado mensual de abajo
+_PERIODOS_ANTHROPIC = [("2026-07", "2026-07-11", "2026-07-31"), ("2026-08", "2026-08-01", "2026-08-31"),
+                       ("2026-09", "2026-09-01", "2026-09-30"), ("2026-10", "2026-10-01", "2026-10-08")]
 
 
 def cargar_estimados_faltantes() -> Dict[str, Any]:
+    total, filas = 0.0, 0
     with get_db() as db:
         cur = db.cursor
-        for ref, fecha, prov, concepto, usd in ESTIMADOS_FALTANTES:
-            _upsert(cur, dt.date.fromisoformat(fecha), prov, concepto, "manual", ref, monto_usd=usd,
-                    notas="Estimado prorrateado con el consumo medido después; reemplázalo por la factura si la tienes")
+        # lo de una carga anterior que ya no aplica (el estimado de OpenAI lo da su registro diario)
+        cur.execute("DELETE FROM gastos_operacion WHERE referencia LIKE 'est:openai:%%'")
+        for mes, ini, fin in _PERIODOS_ANTHROPIC:
+            reg = float(fetch_one(cur, """SELECT COALESCE(SUM(estimated_cost_usd), 0) AS s FROM ai_usage_log
+                                          WHERE provider = 'anthropic' AND created_at >= %s AND created_at < %s::date + 1""",
+                                  (ini, fin))["s"] or 0)
+            usd = round(reg * FACTOR_REAL, 2)
+            ref = f"est:anthropic:{mes}"
+            if usd <= 0:
+                cur.execute("DELETE FROM gastos_operacion WHERE referencia = %s", (ref,))
+                continue
+            _upsert(cur, dt.date.fromisoformat(fin), "Anthropic",
+                    f"Estimado {ini[8:]}–{fin[8:]}/{mes[5:]} (otra cuenta): registro de uso US${reg:.2f} × {FACTOR_REAL}",
+                    "manual", ref, monto_usd=usd,
+                    notas="Estimado con el registro de uso de esos días; reemplázalo por la factura si la tienes")
+            total += usd; filas += 1
         db.conn.commit()
-    return {"filas": len(ESTIMADOS_FALTANTES), "usd": round(sum(x[4] for x in ESTIMADOS_FALTANTES), 2)}
+    return {"filas": filas, "usd": round(total, 2)}
+
+
+def recalcular_trm() -> int:
+    """Pesos de los gastos en dólares con la TRM de su día (por si se cargaron antes de tener la TRM)."""
+    with get_db() as db:
+        db.cursor.execute("""
+            UPDATE gastos_operacion g SET
+                trm = t.valor, monto_cop = ROUND(g.monto_usd * t.valor), actualizado_at = NOW()
+            FROM (SELECT g2.id, (SELECT valor FROM trm_diaria WHERE fecha <= g2.fecha ORDER BY fecha DESC LIMIT 1) AS valor
+                  FROM gastos_operacion g2 WHERE g2.monto_usd IS NOT NULL) t
+            WHERE g.id = t.id AND t.valor IS NOT NULL AND g.trm IS DISTINCT FROM t.valor""")
+        n = db.cursor.rowcount
+        db.conn.commit()
+    return n
