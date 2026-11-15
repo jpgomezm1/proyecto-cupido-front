@@ -26,7 +26,12 @@ from datetime import datetime
 
 ANONIMIZADO_VERSION = 1
 from src.core.modelos import BARATO, ajustes
-DEFAULT_MODEL = os.getenv('FYNDER_MODELO_ANONIMIZAR', BARATO)  # tarea de volumen: el modelo barato
+# 15-nov-2026: Claude Haiku 5.5 con salida estructurada. Probado con 15 avisos reales contra Haiku 4.5:
+# JSON válido 15/15, 0 contactos filtrados, US$0,00039 por aviso (antes 0,00307: 8x menos) y más rápido.
+# No es una función central (el texto lo lee el agente, los datos del buscador salen de la ficha).
+DEFAULT_MODEL = os.getenv('FYNDER_MODELO_ANONIMIZAR', 'claude-haiku-5-5')
+_ESQUEMA = {"type": "object", "properties": {"titulo": {"type": "string"}, "descripcion": {"type": "string"}},
+            "required": ["titulo", "descripcion"], "additionalProperties": False}
 
 _client = None
 
@@ -157,6 +162,9 @@ def rewrite_listing(prop, model=DEFAULT_MODEL):
         max_tokens=1200,
         messages=[{"role": "user", "content": prompt}],
         **ajustes(model),
+        # Sin JSON garantizado, Haiku 5.5 devolvió 6 de 15 respuestas ilegibles (saltos de línea sin escapar).
+        **({"extra_body": {"output_config": {"format": {"type": "json_schema", "schema": _ESQUEMA}}}}
+           if model.startswith('claude-haiku-5') else {}),
     )
 
     # Tracking de costo (consistente con el resto del codebase)
