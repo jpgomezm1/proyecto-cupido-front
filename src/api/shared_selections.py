@@ -120,6 +120,25 @@ def create_selection():
             db.disconnect()
 
 
+def _registrar_vista_lista(selection, share_id: str, lista, n: int) -> None:
+    """Best-effort: nunca rompe la página del cliente."""
+    try:
+        dueno = selection.get('user_id')
+        if not dueno:
+            return
+        from src.api.chat_auth import get_current_user
+        quien = get_current_user()
+        if quien and int(quien.get('id') or 0) == int(dueno):
+            return
+        cliente = (lista or {}).get('cliente')
+        titulo = (f"la lista para {cliente}" if cliente else
+                  f"la lista de {n} {'inmueble' if n == 1 else 'inmuebles'}" if n else "tu lista de inmuebles")
+        from src.services import marca_service
+        marca_service.registrar_vista(dueno, 'lista', f"lista:{share_id}", titulo)
+    except Exception as e:  # noqa: BLE001
+        print(f"[SHARED] vista de lista: {e}")
+
+
 @shared_selections_bp.route('/<share_id>', methods=['GET'])
 def get_selection(share_id: str):
     """
@@ -183,6 +202,11 @@ def get_selection(share_id: str):
         property_ids = en_vivo if en_vivo is not None else selection['property_ids']
         # Lista de un cliente: su primer nombre y lo que ya marcó («Me interesa» / «No es para mí»).
         lista = info_lista(db.cursor, share_id) if en_vivo is not None else None
+
+        # Quién vio tu link (15-nov-2026): las listas que el agente comparte desde Findy o desde la ficha
+        # de su cliente también cuentan y le avisan (antes solo fichas, comparativas e informes). Si quien
+        # abre es el mismo agente (revisando su link), no cuenta.
+        _registrar_vista_lista(selection, share_id, lista, len(property_ids or []))
 
         # Construir info del agente si existe
         agent_info = None
