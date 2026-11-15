@@ -142,6 +142,10 @@ def process_capture_job(job_data: dict):
             newrelic.agent.record_custom_metric('Custom/Capture/Failure', 1)
             newrelic.agent.record_custom_metric(f'Custom/Capture/{source.capitalize()}/Failure', 1)
 
+        # Nueva, repetida o fallo: el embudo de captura (captura_salud.embudo)
+        from src.services import captura_salud
+        captura_salud.registrar_captura(result, source, url, grupo_id, agente)
+
         return result
 
     except Exception as e:
@@ -155,5 +159,11 @@ def process_capture_job(job_data: dict):
 
         # Sentry captura automaticamente la excepcion, pero agregamos contexto
         sentry_sdk.capture_exception(e)
+
+        try:
+            from src.services import captura_salud
+            captura_salud.registrar_captura({'success': False, 'error': str(e)}, source, url, grupo_id, agente)
+        except Exception:  # noqa: BLE001
+            pass
 
         return {'success': False, 'error': str(e)}

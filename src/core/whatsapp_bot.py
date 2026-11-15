@@ -9,7 +9,7 @@ import os
 import requests
 import json
 import re
-from typing import Dict, Any, List
+from typing import Dict, Any, List, Optional
 from datetime import datetime
 from dotenv import load_dotenv
 import redis
@@ -106,6 +106,15 @@ class WhatsAppBot:
         """Verifica si un grupo está activo."""
         grupos = self._get_grupos_activos()
         return grupo_id in grupos
+
+    @staticmethod
+    def _autor(message_data: Dict[str, Any]) -> Optional[str]:
+        """Teléfono (+57…) de quien escribió en el grupo, o None."""
+        author = message_data.get('author', '') or ''
+        if '@c.us' not in author:
+            return None
+        tel = author.replace('@c.us', '')
+        return tel if tel.startswith('+') else '+' + tel
 
     def _update_grupo_stats(self, grupo_id: str):
         """Actualiza estadísticas del grupo después de una captación."""
@@ -973,8 +982,19 @@ Mensaje:
             # PROCESAMIENTO OFERTA: Solo grupos de oferta llegan aquí (flujo original)
             # =====================================================================
 
-            # Ignorar mensajes que no son de texto
+            # Ignorar mensajes que no son de texto (si traen un link en el texto, queda registrado:
+            # hoy no se captan y no sabíamos cuántos son)
             if message_type != 'chat':
+                try:
+                    from src.services import captura_salud
+                    texto = ' '.join(str(message_data.get(k) or '') for k in ('caption', 'body'))
+                    doms = captura_salud.dominios(texto)
+                    if doms:
+                        captura_salud.registrar_link('no_texto', grupo_id, self._autor(message_data), None,
+                                                     {'tipo': message_type, 'dominios': doms,
+                                                      'portal': bool(captura_salud.links_de_portal(texto))})
+                except Exception as e:  # noqa: BLE001 — nunca rompe el webhook
+                    print(f"⚠️ [CAPTURA] registro no_texto: {e}")
                 return {'status': 'ignored', 'reason': 'unsupported_type'}
 
             # Ignorar mensajes vacíos
@@ -1019,6 +1039,17 @@ Mensaje:
 
             deteccion = self.cupido.detectar_tipo_mensaje(message_body, sender, True)
             print(f"🔍 Tipo detectado: {deteccion['tipo']}")
+
+            # Hoy solo se capta el primer link de cada mensaje: los demás quedan registrados.
+            try:
+                from src.services import captura_salud
+                links = captura_salud.links_de_portal(message_body)
+                if len(links) > 1:
+                    captura_salud.registrar_link('link_extra', grupo_id, sender, None,
+                                                 {'extras': len(links) - 1,
+                                                  'dominios': captura_salud.dominios(' '.join(links[1:]))})
+            except Exception as e:  # noqa: BLE001
+                print(f"⚠️ [CAPTURA] registro link_extra: {e}")
 
             # =====================================================================
             # REDIS QUEUE: Si esta habilitado, encolar para procesamiento async
@@ -1070,6 +1101,11 @@ Mensaje:
                     grupo_id=grupo_id,
                     nombre_agente=nombre_agente
                 )
+                try:
+                    from src.services import captura_salud
+                    captura_salud.registrar_captura(result, deteccion['tipo'].replace('captacion_', ''), url, grupo_id, sender)
+                except Exception as e:  # noqa: BLE001
+                    print(f"⚠️ [CAPTURA] registro: {e}")
 
                 if result['success']:
                     print(f"   ✅ Wasi captada (ID: {result['propiedad_id']})")
@@ -1091,6 +1127,11 @@ Mensaje:
                     grupo_id=grupo_id,
                     nombre_agente=nombre_agente
                 )
+                try:
+                    from src.services import captura_salud
+                    captura_salud.registrar_captura(result, deteccion['tipo'].replace('captacion_', ''), url, grupo_id, sender)
+                except Exception as e:  # noqa: BLE001
+                    print(f"⚠️ [CAPTURA] registro: {e}")
 
                 if result['success']:
                     print(f"   ✅ Tu360 captada (ID: {result['propiedad_id']})")
@@ -1112,6 +1153,11 @@ Mensaje:
                     grupo_id=grupo_id,
                     mensaje_completo=message_body
                 )
+                try:
+                    from src.services import captura_salud
+                    captura_salud.registrar_captura(result, deteccion['tipo'].replace('captacion_', ''), url, grupo_id, sender)
+                except Exception as e:  # noqa: BLE001
+                    print(f"⚠️ [CAPTURA] registro: {e}")
 
                 if result['success']:
                     print(f"   ✅ LobiApp captada (ID: {result['propiedad_id']})")
@@ -1124,6 +1170,13 @@ Mensaje:
             # CASO 4: Tiene URL pero no es de ninguna fuente conocida
             else:
                 print(f"   ⏭️  URL no reconocida (no es Wasi/Tu360/Lobbie)")
+                try:
+                    from src.services import captura_salud
+                    doms = captura_salud.dominios(message_body)
+                    if doms:
+                        captura_salud.registrar_link('no_soportado', grupo_id, sender, None, {'dominios': doms})
+                except Exception as e:  # noqa: BLE001
+                    print(f"⚠️ [CAPTURA] registro no_soportado: {e}")
                 return {'status': 'ignored', 'reason': 'unknown_url_source'}
 
         except Exception as e:
