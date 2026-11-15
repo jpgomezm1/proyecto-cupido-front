@@ -15,6 +15,8 @@ from src.services.db import get_db
 EVENTOS = {
     "pagina_vista", "findy_busqueda", "inmueble_abierto", "contacto_vista_previa", "contacto_abierto",
     "contacto_no_abierto", "guardado", "cliente_creado", "inmueble_publicado", "pago_iniciado",
+    # Inicio y bienvenida (15-nov-2026): cuál de las dos entradas usa el agente y cómo (escrito, ejemplo, link).
+    "inicio_entrada",
     # Del servidor (oct-2026): los pasos del embudo que la interfaz no ve completos.
     "cuenta_creada", "celular_verificado",
 }
