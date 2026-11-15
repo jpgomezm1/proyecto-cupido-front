@@ -143,6 +143,22 @@ if __name__ == '__main__':
         sched_dup.start()
         print("[WORKER] Duplicados entre agentes programados (:00 y :30)")
 
+    # Gastos de la operación y cuenta con el socio (migración 087): TRM, IA y fijos, 3 veces al día.
+    if os.getenv('GASTOS_ENABLED', 'true').lower() == 'true':
+        from apscheduler.schedulers.background import BackgroundScheduler
+        from src.services import gastos_service
+
+        def _gastos():
+            try:
+                gastos_service.sincronizar()
+            except Exception as e:  # noqa: BLE001 — nunca tumbar el worker
+                _reportar("GASTOS", e)
+
+        sched_gastos = BackgroundScheduler()
+        sched_gastos.add_job(_gastos, **turno("15", "7,13,20"), id='gastos', max_instances=1, coalesce=True)
+        sched_gastos.start()
+        print("[WORKER] Gastos y cuenta con el socio programados (7:15, 13:15 y 20:15)")
+
     # Alarma si deja de entrar inventario de los grupos (ago–oct 2026 estuvo caída 9 semanas sin aviso).
     if os.getenv('CAPTURA_ALERTA_ENABLED', 'true').lower() == 'true':
         from apscheduler.schedulers.background import BackgroundScheduler

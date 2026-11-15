@@ -506,3 +506,71 @@ def indice_publicar(mes):
 @admin_negocio_bp.route('/indice/<mes>/despublicar', methods=['POST'])
 def indice_despublicar(mes):
     return _indice(lambda s: s.despublicar(mes), 'indice_despublicar')
+
+
+# ── Gastos de la operación y cuenta con el socio (gastos_service, migración 087) ──
+
+@admin_negocio_bp.route('/gastos', methods=['GET'])
+def gastos_resumen():
+    from src.services import gastos_service as gs
+    try:
+        return _ok(gs.resumen())
+    except Exception as e:  # noqa: BLE001
+        return _fallo(e, 'gastos_resumen')
+
+
+@admin_negocio_bp.route('/gastos/sincronizar', methods=['POST'])
+def gastos_sincronizar():
+    from src.services import gastos_service as gs
+    try:
+        return _ok(gs.sincronizar())
+    except Exception as e:  # noqa: BLE001
+        return _fallo(e, 'gastos_sincronizar')
+
+
+def _gastos_accion(fn, *args):
+    try:
+        return _ok(fn(*args) or {"ok": True})
+    except ValueError as e:
+        return jsonify({"success": False, "error": str(e)}), 400
+    except Exception as e:  # noqa: BLE001
+        return _fallo(e, f'gastos/{getattr(fn, "__name__", "accion")}')
+
+
+@admin_negocio_bp.route('/gastos/pagos', methods=['POST'])
+def gastos_pago_agregar():
+    from src.services import gastos_service as gs
+    d = request.get_json(silent=True) or {}
+    return _gastos_accion(gs.agregar_pago, d.get('fecha'), d.get('monto_cop'), d.get('nota'), d.get('por'))
+
+
+@admin_negocio_bp.route('/gastos/pagos/<int:pago_id>', methods=['DELETE'])
+def gastos_pago_borrar(pago_id):
+    from src.services import gastos_service as gs
+    return _gastos_accion(gs.borrar_pago, pago_id)
+
+
+@admin_negocio_bp.route('/gastos/manual', methods=['POST'])
+def gastos_manual_agregar():
+    from src.services import gastos_service as gs
+    d = request.get_json(silent=True) or {}
+    return _gastos_accion(gs.agregar_gasto, d.get('fecha'), d.get('proveedor', ''), d.get('concepto', ''),
+                          d.get('monto'), d.get('moneda', 'COP'), d.get('notas'))
+
+
+@admin_negocio_bp.route('/gastos/manual/<int:gasto_id>', methods=['DELETE'])
+def gastos_manual_borrar(gasto_id):
+    from src.services import gastos_service as gs
+    return _gastos_accion(gs.borrar_gasto, gasto_id)
+
+
+@admin_negocio_bp.route('/gastos/recurrentes', methods=['POST'])
+def gastos_recurrente_crear():
+    from src.services import gastos_service as gs
+    return _gastos_accion(gs.guardar_recurrente, request.get_json(silent=True) or {})
+
+
+@admin_negocio_bp.route('/gastos/recurrentes/<int:rec_id>', methods=['PATCH'])
+def gastos_recurrente_editar(rec_id):
+    from src.services import gastos_service as gs
+    return _gastos_accion(gs.guardar_recurrente, request.get_json(silent=True) or {}, rec_id)
