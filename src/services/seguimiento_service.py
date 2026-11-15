@@ -24,18 +24,21 @@ def _error(codigo: str, mensaje: str) -> Dict[str, Any]:
 def salida(row: Optional[Dict[str, Any]]) -> Dict[str, Any]:
     """Seguimiento listo para la API (sin registro = por contactar)."""
     if not row or not row.get("seg_estado"):
-        return {"estado": "por_contactar", "nota": None, "recordatorio": None, "actualizado": None, "precio_cierre": None}
+        return {"estado": "por_contactar", "nota": None, "recordatorio": None, "actualizado": None, "precio_cierre": None,
+                "sirvio": row.get("seg_sirvio") if row else None}
     return {
         "estado": row["seg_estado"],
         "nota": row.get("seg_nota"),
         "recordatorio": row["seg_recordatorio"].isoformat() if row.get("seg_recordatorio") else None,
         "actualizado": row["seg_updated_at"].isoformat() if row.get("seg_updated_at") else None,
         "precio_cierre": row.get("seg_precio_cierre"),
+        # ¿Le sirvió? (migración 086): True / False / None (no ha respondido).
+        "sirvio": row.get("seg_sirvio"),
     }
 
 
 def validar(estado: Any = _NO_DADO, nota: Any = _NO_DADO, recordatorio: Any = _NO_DADO,
-            precio_cierre: Any = _NO_DADO) -> Dict[str, Any]:
+            precio_cierre: Any = _NO_DADO, sirvio: Any = _NO_DADO) -> Dict[str, Any]:
     """Valida los cambios; devuelve {campo: valor} o {"error": mensaje}."""
     sets: Dict[str, Any] = {}
     if estado is not _NO_DADO:
@@ -68,13 +71,17 @@ def validar(estado: Any = _NO_DADO, nota: Any = _NO_DADO, recordatorio: Any = _N
             if valor < 1_000_000 or valor > 100_000_000_000:
                 return {"error": "Escribe el precio completo en pesos (p. ej. 650000000)."}
             sets["precio_cierre"] = valor
+    if sirvio is not _NO_DADO:
+        if sirvio is not None and not isinstance(sirvio, bool):
+            return {"error": "«sirvio» debe ser true, false o null."}
+        sets["sirvio"] = sirvio
     if not sets:
         return {"error": "No hay cambios."}
     return sets
 
 
 def actualizar(user_id: int, desbloqueo_id: int, data: Dict[str, Any]) -> Dict[str, Any]:
-    cambios = validar(**{k: data[k] for k in ("estado", "nota", "recordatorio", "precio_cierre") if k in data})
+    cambios = validar(**{k: data[k] for k in ("estado", "nota", "recordatorio", "precio_cierre", "sirvio") if k in data})
     if "error" in cambios:
         return _error("invalido", cambios["error"])
     with get_db() as db:
@@ -88,13 +95,15 @@ def actualizar(user_id: int, desbloqueo_id: int, data: Dict[str, Any]) -> Dict[s
             sets_sql += ", estado_at = NOW()"
         if "precio_cierre" in cambios:
             sets_sql += ", precio_cierre_at = NOW()"
+        if "sirvio" in cambios:
+            sets_sql += ", sirvio_at = NOW()"
         cur.execute(
             f"""
             INSERT INTO contacto_seguimiento (desbloqueo_id, user_id, {", ".join(cols)})
             VALUES (%s, %s, {", ".join(["%s"] * len(cols))})
             ON CONFLICT (desbloqueo_id) DO UPDATE SET {sets_sql}, updated_at = NOW()
             RETURNING estado AS seg_estado, nota AS seg_nota, recordatorio AS seg_recordatorio,
-                      updated_at AS seg_updated_at, precio_cierre AS seg_precio_cierre
+                      updated_at AS seg_updated_at, precio_cierre AS seg_precio_cierre, sirvio AS seg_sirvio
             """,
             (desbloqueo_id, user_id, *[cambios[c] for c in cols]),
         )

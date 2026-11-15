@@ -487,6 +487,30 @@ def _evaluar(cur, usuario: Dict[str, Any], tipo: str, ref) -> Dict[str, Any]:
 # Preview y desbloqueo
 # =========================================================================
 
+def _senales(cur, user_id: int, tipo: str, r: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """Señales de confianza para la vista previa, sin datos de contacto:
+    - dias: hace cuánto se pidió (pedido) o hace cuánto Fynder verificó que sigue publicado (inmueble);
+    - otros_agentes: cuántos colegas ya abrieron este mismo contacto (sin contar devoluciones)."""
+    try:
+        ref_id = r.get("ref_id")
+        if not ref_id:
+            return None
+        otros = int(scalar(cur, """SELECT COUNT(DISTINCT user_id) FROM desbloqueos
+                                   WHERE tipo = %s AND ref_id = %s AND user_id <> %s AND estado <> 'reembolsado'""",
+                           (tipo, ref_id, user_id)) or 0)
+        dias = None
+        if tipo == "pedido" and r.get("fecha_captura"):
+            dias = max(0, (_ahora().replace(tzinfo=None) - r["fecha_captura"].replace(tzinfo=None)).days)
+        elif tipo == "propiedad":
+            v = scalar(cur, "SELECT fecha_ultima_validacion FROM propiedades WHERE id = %s", (ref_id,))
+            if v:
+                dias = max(0, (_ahora().replace(tzinfo=None) - v.replace(tzinfo=None)).days)
+        return {"tipo": tipo, "dias": dias, "otros_agentes": otros}
+    except Exception as e:  # noqa: BLE001 — una señal nunca bloquea la vista previa
+        print(f"[DESBLOQUEO] señales: {e}")
+        return None
+
+
 def preview_desbloqueo(user_id: int, tipo: str, ref) -> Dict[str, Any]:
     """Cuánto costaría desbloquear (sin HTTP ni cobro)."""
     with get_db() as db:
@@ -498,10 +522,13 @@ def preview_desbloqueo(user_id: int, tipo: str, ref) -> Dict[str, Any]:
         db.conn.commit()
         s = _saldos(cur, user_id)
         ev = _evaluar(cur, usuario, tipo, ref)
+        senales = _senales(cur, user_id, tipo, ev["r"]) if ev.get("r") and ev.get("costo") else None
     if not ev.get("r"):
         return {**ev, "disponibles": s["disponibles"]}
     r = ev["r"]
     return {
+        # Antes de gastar la llave (15-nov-2026): qué tan fresco es y cuántos colegas ya lo abrieron.
+        "senales": senales,
         "ok": True,
         "preview": True,
         "tipo": tipo,
@@ -696,7 +723,8 @@ def listar_desbloqueos(user_id: int, limit: int = 50, offset: int = 0) -> Dict[s
                    v.habitaciones AS v_hab, v.intencion AS v_intencion, v.plazo AS v_plazo, v.resultado AS v_resultado,
                    r.id AS reporte_id, r.reembolsado,
                    s.estado AS seg_estado, s.nota AS seg_nota, s.recordatorio AS seg_recordatorio, s.precio_cierre AS seg_precio_cierre,
-                   s.updated_at AS seg_updated_at, cx.estado AS conexion_estado, cx.vence_at AS conexion_vence
+                   s.updated_at AS seg_updated_at, s.sirvio AS seg_sirvio,
+                   cx.estado AS conexion_estado, cx.vence_at AS conexion_vence
             FROM desbloqueos d
             LEFT JOIN conexiones cx ON cx.desbloqueo_id = d.id
             LEFT JOIN propiedades p ON d.tipo = 'propiedad' AND p.id = d.ref_id

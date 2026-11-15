@@ -45,3 +45,13 @@ def test_salida_trae_precio_cierre():
     from src.services.seguimiento_service import salida
     assert salida(None)["precio_cierre"] is None
     assert salida({"seg_estado": "cerrado", "seg_precio_cierre": 700000000})["precio_cierre"] == 700000000
+
+
+def test_sirvio_valida_y_sale():
+    """¿Te sirvió? (migración 086): solo true/false/null."""
+    from src.services.seguimiento_service import salida, validar
+    assert validar(sirvio=True) == {"sirvio": True}
+    assert validar(sirvio=None) == {"sirvio": None}
+    assert "error" in validar(sirvio="si")
+    assert salida({"seg_estado": "contactado", "seg_sirvio": False})["sirvio"] is False
+    assert salida(None)["sirvio"] is None
