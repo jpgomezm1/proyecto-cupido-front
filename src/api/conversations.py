@@ -1398,13 +1398,16 @@ def _nombre_compradores(ficha):
     return nombre_compradores(ficha)
 
 
-def _frase_mejor(c):
-    """«El mejor encaja perfecto y lo pidieron hace 2 días.»"""
-    nivel = {'perfecto': 'encaja perfecto', 'encaja': 'encaja bien'}.get(c.get('nivel'), 'encaja en parte')
+def _frase_primero(c):
+    """«El primero busca Apartamento en El Poblado · 3+ hab · hasta $1.000 M y lo pidió hace 2 días.»"""
+    busca = (c.get('busca') or '').split(' · ')
+    corto = ' · '.join(busca[:4]) if busca and busca[0] else ''
     d = c.get('dias')
-    cuando = ('' if d is None or d >= 999 else ' y lo pidieron hoy' if d == 0 else ' y lo pidieron ayer' if d == 1
-              else f" y lo pidieron hace {d} días" if d < 60 else f" y lo pidieron hace {d // 30} meses")
-    return f"El mejor {nivel}{cuando}."
+    cuando = ('' if d is None or d >= 999 else ' y lo pidió hoy' if d == 0 else ' y lo pidió ayer' if d == 1
+              else f" y lo pidió hace {d} días" if d < 60 else f" y lo pidió hace {d // 30} meses")
+    if corto:
+        return f"El primero busca {corto}{cuando}."
+    return f"El primero lo pidió{cuando[len(' y lo pidió'):]}." if cuando else ""
 
 
 def _modo_previo(db, conversation_id):
@@ -1507,25 +1510,24 @@ def _responder_compradores(db, conversation_id, user_id, user_message, content,
             assistant_content = (f"Con {' y '.join(cambios)}: {total} "
                                  f"{'pedido encaja' if total == 1 else 'pedidos encajan'} ({cambio}).")
         elif lista:
-            # Semana 1: «Encontré 324 pedidos» tapaba lo útil. Se cuentan los que encajan bien (≥ 75).
+            # 15-nov-2026: «80 compradores encajan perfecto» no se creía ni decía por dónde empezar. Ahora
+            # la respuesta nombra los primeros (los mejor puestos por encaje × frescura) y el resto es contexto.
             conteos = res.get('conteos') or {}
-            bien, perfecto = conteos.get('bien') or 0, conteos.get('perfecto') or 0
-            donde = f"con tu {tipo}{' en ' + lugar if lugar else ''}"
-            if perfecto:
+            bien = conteos.get('bien') or 0
+            primeros = [c for c in lista if c.get('grupo') == 'top']
+            donde = f"tu {tipo}{' en ' + lugar if lugar else ''}"
+            if bien and primeros:
+                n = len(primeros)
                 assistant_content = (
-                    f"{perfecto} {'comprador encaja' if perfecto == 1 else 'compradores encajan'} perfecto {donde}"
-                    + (f" y {bien - perfecto} más encajan bien" if bien > perfecto else "")
-                    + f". Empieza por los primeros: {_frase_mejor(lista[0])[0].lower()}{_frase_mejor(lista[0])[1:]}"
-                )
-            elif bien:
-                assistant_content = (
-                    f"{bien} {'comprador encaja' if bien == 1 else 'compradores encajan'} bien {donde}. "
-                    f"Empieza por los primeros: {_frase_mejor(lista[0])[0].lower()}{_frase_mejor(lista[0])[1:]}"
+                    (f"Para {donde}, empezaría por este comprador. " if n == 1 else
+                     f"Para {donde}, empezaría por estos {n} compradores. ")
+                    + _frase_primero(primeros[0])
+                    + (f" Hay {bien - n} más que también encajan." if bien > n else "")
                 )
             else:
                 assistant_content = (
-                    f"Ningún pedido encaja del todo con tu {tipo}{' en ' + lugar if lugar else ''}; "
-                    f"te muestro los {min(total, 3)} más cercanos. {_frase_mejor(lista[0])}"
+                    f"Ningún pedido encaja del todo con {donde}; "
+                    f"te muestro los {min(total, 3)} más cercanos. {_frase_primero(lista[0])}"
                 )
         else:
             assistant_content = (

@@ -269,11 +269,18 @@ def resumen_pedido(c: Dict[str, Any], presupuesto: Optional[float] = None) -> st
     trae nombres y firmas). «Apartamento en Laureles, Nogal o Belén · 3+ hab · hasta $600 M».
     Semana 1: sin habitaciones ni presupuesto el agente tenía que preguntarlos uno por uno."""
     tipos = _lista([t.capitalize() for t in c.get("tipos") or []], "o") or "Inmueble"
-    lugar = _lista(c.get("zonas") or c.get("ciudades") or [], "o", 4)
+    # Los municipios que el pedido nombró también son lugar («Suramericana, Envigado o Sabaneta»); antes
+    # solo salía el barrio y parecía que no encajaba con un inmueble de Sabaneta.
+    zonas = list(c.get("zonas") or [])
+    extra = [m for m in _municipios_pedidos(c) if not any(_misma_zona(m, z) for z in zonas)]
+    lugar = _lista(zonas + extra or c.get("ciudades") or [], "o", 4)
     partes = [f"{tipos} en {lugar}" if lugar else tipos]
     if c.get("habitaciones_min"):
         partes.append(f"{c['habitaciones_min']}+ hab")
-    if c.get("area_min"):
+    if c.get("area_min") and c.get("area_max") and int(c["area_min"]) == int(c["area_max"]):
+        partes.append(f"{int(c['area_min'])} m²")          # «desde 115 · hasta 115» → «115 m²»
+        c = {**c, "area_max": None}
+    elif c.get("area_min"):
         partes.append(f"desde {int(c['area_min'])} m²")
     pmax = c.get("presupuesto_max") or presupuesto
     if pmax:
@@ -316,7 +323,9 @@ def requisitos_pedido(c: Dict[str, Any], tope: int = 5) -> List[str]:
         out.append(f"hasta piso {c['piso_max']}")
     oblig = c.get("exigencias") or c.get("obligatorias") or []
     if oblig:
-        out.append("con " + _lista([_caract(x) for x in oblig], "y", 3))
+        # «con renta» ya trae el «con»: no repetirlo («con con renta», 15-nov-2026).
+        items = [re.sub(r"^con\s+", "", _caract(x)) for x in oblig]
+        out.append("con " + _lista(items, "y", 3))
     exc = c.get("excluye") or []
     if exc:
         out.append("sin " + _lista([_caract(x) for x in exc], "ni", 2))
@@ -344,6 +353,7 @@ def puntuar(ficha: Dict[str, Any], c: Dict[str, Any]) -> Tuple[int, List[Dict[st
     razones: List[Dict[str, Any]] = []
     puntos = 0.0
     posibles = 0.0
+    duros: List[str] = []   # mínimos claramente incumplidos: el puntaje no pasa de 74
 
     def razon(criterio, ok, texto):
         razones.append({"criterio": criterio, "ok": ok, "texto": texto})
@@ -443,6 +453,8 @@ def puntuar(ficha: Dict[str, Any], c: Dict[str, Any]) -> Tuple[int, List[Dict[st
             razon(criterio, False, f"Pide {req}+ {etiqueta}")
         else:
             razon(criterio, False, f"Pide {req}+ {etiqueta}")
+            if criterio == "habitaciones":
+                duros.append(criterio)
 
     minimo("habitaciones_min", "habitaciones", 12, "habitaciones")
     minimo("banos_min", "banos", 5, "baños")
@@ -453,6 +465,9 @@ def puntuar(ficha: Dict[str, Any], c: Dict[str, Any]) -> Tuple[int, List[Dict[st
                  f"Desde {int(amin)} m²" if amin else f"Hasta {int(amax or 0)} m²")
     if amin or amax:
         posibles += 8
+        # Muy lejos de lo que pide es otro inmueble (15-nov: «desde 300 m²» salía 2.º para uno de 124 m²).
+        if area is not None and ((amin and area < amin * 0.75) or (amax and area > amax * 1.35)):
+            return 0, [], True
         if area is None:
             puntos += 3
             razon("area", None, pide_area)
@@ -465,6 +480,7 @@ def puntuar(ficha: Dict[str, Any], c: Dict[str, Any]) -> Tuple[int, List[Dict[st
             razon("area", None, f"{pide_area} (el tuyo: {int(area)} m²)")
         else:
             razon("area", False, pide_area)
+            duros.append("area")
 
     # Exigencias (8)
     exig = c.get("exigencias") or []
@@ -483,9 +499,16 @@ def puntuar(ficha: Dict[str, Any], c: Dict[str, Any]) -> Tuple[int, List[Dict[st
         from datetime import date
         n = int(c["antiguedad_max_anios"])
         ano = ficha.get("ano")
-        razon("antiguedad", (date.today().year - int(ano)) <= n if ano else None, f"Máximo {n} años de construido")
+        cumple = (date.today().year - int(ano)) <= n if ano else None
+        razon("antiguedad", cumple, f"Máximo {n} años de construido")
+        if cumple is False:
+            duros.append("antiguedad")
 
     puntaje = int(round(100 * puntos / posibles)) if posibles else 0
+    # Lo que el comprador pidió como mínimo y el inmueble no tiene (2+ habitaciones menos, el área fuera
+    # de lo que pide, la antigüedad conocida y pasada) no puede quedar como «encaja bien» (≥ 75).
+    if duros:
+        puntaje = min(puntaje, 74)
     # La zona y el presupuesto mandan: sin zona no pasa de 55
     if any(r["criterio"] == "zona" and r["ok"] is False for r in razones):
         puntaje = min(puntaje, 55)
@@ -502,7 +525,7 @@ _SQL_DESBLOQUEABLE = _regla_pedido("p.agente_telefono", "p.fecha_captura", "p.es
 
 
 DIAS_RECIENTE = 30
-TOP = 3          # «Empieza por estos 3»
+TOP = 5          # «Empieza por estos 5» (15-nov-2026: antes 3; el agente quiere por dónde empezar, no 80)
 
 
 def _hace(d: int) -> str:
@@ -555,6 +578,8 @@ def _valor(puntaje: int, f: Dict[str, Any], crit: Dict[str, Any], ficha: Dict[st
     pmax, precio = crit.get("presupuesto_max") or f.get("presupuesto_estimado"), ficha.get("precio")
     if pmax and precio and float(precio) <= float(pmax) <= float(precio) * 1.25:
         v *= 1.05     # le alcanza sin estar buscando otra cosa
+    elif pmax and precio and float(pmax) > float(precio) * 1.35:
+        v *= 0.9      # le sobra mucho: probablemente busca algo más grande o mejor ubicado
     return v
 
 
@@ -777,7 +802,10 @@ def _cruzar(cur, ficha: Dict[str, Any], filas: List[Dict[str, Any]], user_id: Op
                "perfecto": sum(1 for c in candidatos if c[0] >= 90), "todos": len(candidatos),
                "bien": sum(1 for c in candidatos if c[0] >= 75),
                "vale_la_pena": sum(1 for c in candidatos[TOP:] if _vale_la_pena(c)),
-               "mejor": max((c[0] for c in candidatos), default=None)}
+               "mejor": max((c[0] for c in candidatos), default=None),
+               # De los que encajan bien, los del último mes (15-nov: «29 encajan» junto a «59 del último mes» confundía).
+               "bien_recientes": sum(1 for c in candidatos
+                                     if c[0] >= 75 and _dias(c[1].get("fecha_captura")) <= DIAS_RECIENTE)}
     top = candidatos[:limit]
 
     vistos = set()
@@ -818,7 +846,8 @@ def _cruzar(cur, ficha: Dict[str, Any], filas: List[Dict[str, Any]], user_id: Op
             "contacto_desbloqueado": f["id"] in vistos,
         })
     return {"total_found": len(candidatos), "compradores": compradores, "conteos": resumen,
-            "contexto": contexto_compradores(candidatos)}
+            # Lo que piden los que encajan bien (si no hay, todos los cercanos), para que cuadre con las cifras.
+            "contexto": contexto_compradores([c for c in candidatos if c[0] >= 75] or candidatos)}
 
 
 def buscar_compradores_public(entrada: str, user_id: Optional[int] = None, limit: int = 15) -> Dict[str, Any]:

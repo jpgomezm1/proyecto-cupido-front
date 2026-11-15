@@ -153,7 +153,7 @@ def _contexto_compradores(ctx: Optional[Dict[str, Any]]) -> List[str]:
     if ctx.get("presupuesto_mediana"):
         partes.append(f"la mitad tiene presupuesto de hasta {_millones(ctx['presupuesto_mediana'])}")
     if ctx.get("pagan_contado"):
-        partes.append(f"{ctx['pagan_contado']} pagan de contado")
+        partes.append(f"{ctx['pagan_contado']} {'paga' if ctx['pagan_contado'] == 1 else 'pagan'} de contado")
     if ctx.get("con_credito"):
         partes.append(f"{ctx['con_credito']} con crédito")
     if partes:
@@ -172,12 +172,17 @@ def programa_compradores(mensaje: str, propiedad: Optional[Dict[str, Any]], comp
         return _programa(bloques)
     conteos = conteos or {}
     bien = conteos.get("bien")
-    bloques.append(_llamada("Cifras", [
+    # 15-nov-2026: sin «encajan perfecto» (80 «perfectos» no se creía); lo que ayuda a decidir es cuántos
+    # encajan, cuántos son recientes y cuántos ya abrió.
+    abiertos = sum(1 for c in compradores if c.get("accion") == "abierto")
+    cifras = [
         {"valor": f"{bien if bien is not None else total}", "etiqueta": "encajan bien",
-         "detalle": f"de {total} pedidos de los últimos 4 meses"},
-        {"valor": f"{conteos.get('perfecto', 0)}", "etiqueta": "encajan perfecto"},
-        {"valor": f"{conteos.get('recientes', 0)}", "etiqueta": "pedidos del último mes"},
-    ]))
+         "detalle": "pedidos de los últimos 4 meses"},
+        {"valor": f"{conteos.get('bien_recientes', conteos.get('recientes', 0))}", "etiqueta": "de ellos, del último mes"},
+    ]
+    if abiertos:
+        cifras.append({"valor": f"{abiertos}", "etiqueta": "ya los abriste"})
+    bloques.append(_llamada("Cifras", cifras))
     bloques += _contexto_compradores(contexto)
     top = [c for c in compradores if c.get("grupo") == "top"]
     vale = [c for c in compradores if c.get("grupo") == "vale_la_pena"][:12]
