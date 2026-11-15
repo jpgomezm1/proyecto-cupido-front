@@ -61,15 +61,27 @@ def _millones(v: Optional[float]) -> Optional[str]:
 # ─────────────────────────────────────────────────────────────────────────────
 
 def _siguientes_busqueda(criteria: Dict[str, Any], total: int) -> List[str]:
+    """Ajustes de un toque debajo de los resultados (15-nov-2026). En la beta una agente reescribía la
+    búsqueda para cada cambio («casa hasta 500», «hasta 600», «con piscina hasta 520»): estos botones
+    hacen ese mismo cambio sobre lo que ya pidió. Con pocos resultados se abre; con muchos se afina."""
     ped = criteria.get("pedido_v3") or {}
-    out = []
+    pmax, hab = ped.get("presupuesto_max"), ped.get("habitaciones_min")
+    pocos, muchos = total < 8, total > 15
+    out: List[str] = []
     if total > 5:
         out.append("Déjame solo las 5 mejores")
-    if ped.get("presupuesto_max"):
-        out.append(f"Súbele el presupuesto a {_millones(ped['presupuesto_max'] * 1.1)}")
-    if ped.get("ubicaciones"):
+    if pmax:
+        out.append(f"Súbele el presupuesto a {_millones(pmax * 1.1)}" if not muchos
+                   else f"Bájale el presupuesto a {_millones(pmax * 0.9)}")
+    if ped.get("ubicaciones") and pocos:
         out.append("Busca también en zonas cercanas")
-    return out[:3]
+    if hab and pocos and hab >= 3:
+        out.append(f"Acepta {hab - 1} habitaciones")
+    elif hab and muchos:
+        out.append(f"Que tenga {hab + 1}+ habitaciones")
+    if not ped.get("parqueaderos_min") and muchos:
+        out.append("Que tenga parqueadero")
+    return out[:4]
 
 
 def _sin_dato(results: List[Dict[str, Any]]) -> List[str]:
@@ -111,7 +123,7 @@ def programa_busqueda(mensaje: str, criteria: Dict[str, Any], results: List[Dict
     elif search_response.get("search_type") != "no_es_busqueda":
         bloques.append(_llamada("Siguientes", ["Busca también en zonas cercanas", "Súbele el presupuesto un 10 %"]))
         return _programa(bloques)
-    sig = _siguientes_busqueda(criteria, len(ids))
+    sig = _siguientes_busqueda(criteria, int(search_response.get("total_found") or len(ids)))
     if sig:
         bloques.append(_llamada("Siguientes", sig))
     return _programa(bloques)

@@ -101,3 +101,14 @@ def test_busqueda_con_comparativa_de_los_primeros():
     assert f'Inmuebles("4 inmuebles para tu cliente", [11, 22, 33, 44], "{link}")' in p
     sin = ui.programa_busqueda("Encontré 4", {"chips": []}, res, {})
     assert 'Inmuebles("4 inmuebles para tu cliente", [11, 22, 33, 44])' in sin
+
+
+def test_ajustes_de_un_toque():
+    """15-nov-2026: con pocos resultados se abre la búsqueda; con muchos se afina."""
+    ped = {"presupuesto_max": 500_000_000, "habitaciones_min": 3, "ubicaciones": [{"nombre": "Envigado"}]}
+    pocos = ui._siguientes_busqueda({"pedido_v3": ped}, 4)
+    assert pocos == ["Súbele el presupuesto a $550 M", "Busca también en zonas cercanas", "Acepta 2 habitaciones"]
+    muchos = ui._siguientes_busqueda({"pedido_v3": ped}, 40)
+    assert muchos == ["Déjame solo las 5 mejores", "Bájale el presupuesto a $450 M", "Que tenga 4+ habitaciones",
+                      "Que tenga parqueadero"]
+    assert ui._siguientes_busqueda({}, 3) == []
