@@ -57,9 +57,15 @@ SELECT * FROM (VALUES
     ('Heroku', 'Dyno web Basic (fynder-mcp)', 7, 'USD', 1, 'Precio de lista'),
     ('Heroku', 'Redis mini', 3, 'USD', 1, 'Precio de lista'),
     ('Neon', 'Base de datos de Fynder (su parte de la factura de la organización)', 12, 'USD', 1, 'Estimado: la factura es de toda la org'),
-    ('UltraMSG', 'Instancia de WhatsApp', 0, 'USD', 1, 'Falta el monto'),
-    ('Twilio', 'SMS de respaldo para códigos', 0, 'USD', 1, 'Falta el monto (por uso)'),
-    ('Squarespace', 'Dominio getfynder.com', 0, 'USD', 1, 'Falta el monto (anual: ponlo como periodo anual)'),
-    ('Netlify', 'Frontend', 0, 'USD', 1, 'Falta confirmar si es gratis')
+    ('UltraMSG', 'Instancia de WhatsApp', 39, 'USD', 1, 'Estimado (precio de lista): confírmalo con la factura')
 ) AS v(proveedor, concepto, monto, moneda, dia_cobro, notas)
 WHERE NOT EXISTS (SELECT 1 FROM gastos_recurrentes);
+
+-- Con periodo, inicio o estado propios (15-nov-2026, estimados: se corrigen en Admin › Gastos y socio).
+INSERT INTO gastos_recurrentes (proveedor, concepto, monto, moneda, dia_cobro, periodo, desde, activo, notas)
+SELECT * FROM (VALUES
+    ('Twilio', 'SMS de respaldo para códigos', 5, 'USD', 1, 'mensual', DATE '2026-11-01', TRUE, 'Estimado: por uso, empezó en nov-2026'),
+    ('Squarespace', 'Dominio getfynder.com', 20, 'USD', 11, 'anual', DATE '2026-07-11', TRUE, 'Estimado (precio de lista anual)'),
+    ('Netlify', 'Frontend', 0, 'USD', 1, 'mensual', DATE '2026-07-11', FALSE, 'Plan gratis')
+) AS v(proveedor, concepto, monto, moneda, dia_cobro, periodo, desde, activo, notas)
+WHERE NOT EXISTS (SELECT 1 FROM gastos_recurrentes WHERE proveedor IN ('Twilio', 'Squarespace', 'Netlify'));

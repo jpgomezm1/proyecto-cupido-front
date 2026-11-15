@@ -367,3 +367,26 @@ def cargar_historial_anthropic(filas: List[Dict[str, Any]], llaves: List[str]) -
         n = _cargar_ia(db.cursor, "Anthropic", "anthropic", por_dia, {}, dt.date.today())
         db.conn.commit()
     return {"dias": len(por_dia), "usd": round(sum(por_dia.values()), 2), **n}
+
+
+# Lo que no tiene factura en el sistema (15-nov-2026): Anthropic del 11-jul al 8-oct salió de otra cuenta y
+# OpenAI no tiene registro antes del 16-oct. Se estima con el consumo medido después, prorrateado por día.
+# Del 8-ago al 12-oct la captura de los grupos estuvo caída: esos días solo cuenta lo que no es captura (28 %).
+ESTIMADOS_FALTANTES = [
+    # (referencia, fecha del cargo, proveedor, concepto, US$)
+    ("est:anthropic:2026-07", "2026-07-31", "Anthropic", "Estimado 11–31 jul (otra cuenta): 21 días × US$2,57", 53.97),
+    ("est:anthropic:2026-08", "2026-08-31", "Anthropic", "Estimado ago (otra cuenta): 7 días × US$2,57 + 24 sin captura × US$0,71", 35.03),
+    ("est:anthropic:2026-09", "2026-09-30", "Anthropic", "Estimado sep (otra cuenta): 30 días sin captura × US$0,71", 21.30),
+    ("est:anthropic:2026-10", "2026-10-08", "Anthropic", "Estimado 1–8 oct (otra cuenta): 8 días sin captura × US$0,71", 5.68),
+    ("est:openai:2026-07-10", "2026-10-15", "OpenAI", "Estimado 11-jul–15-oct: embeddings, ~US$0,10 al mes", 0.35),
+]
+
+
+def cargar_estimados_faltantes() -> Dict[str, Any]:
+    with get_db() as db:
+        cur = db.cursor
+        for ref, fecha, prov, concepto, usd in ESTIMADOS_FALTANTES:
+            _upsert(cur, dt.date.fromisoformat(fecha), prov, concepto, "manual", ref, monto_usd=usd,
+                    notas="Estimado prorrateado con el consumo medido después; reemplázalo por la factura si la tienes")
+        db.conn.commit()
+    return {"filas": len(ESTIMADOS_FALTANTES), "usd": round(sum(x[4] for x in ESTIMADOS_FALTANTES), 2)}
