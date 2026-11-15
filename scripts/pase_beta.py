@@ -50,7 +50,8 @@ def codigo_para(nombre: str) -> str:
 
 
 def link_para(nombre: str, codigo: str) -> str:
-    return f"{BASE}?n={quote(nombre.strip())}&c={quote(codigo)}"
+    # UTM (15-nov-2026): sin ellos todo el tráfico llegaba a PostHog como $direct.
+    return f"{BASE}?n={quote(nombre.strip())}&c={quote(codigo)}&utm_source=whatsapp&utm_medium=pase&utm_campaign=beta"
 
 
 def mensaje(nombre: str, codigo: str, link: str) -> str:

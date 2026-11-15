@@ -91,6 +91,68 @@ def sistema(dias: int = 30) -> Dict[str, Any]:
             "semanas": _iso(semanas), "top_agentes": _iso(top)}
 
 
+# ── Pulso de la semana (15-nov-2026) ───────────────────────────────────────
+# Cinco números para decidir cada lunes, de los últimos 7 días contra los 7 anteriores. Sin cuentas
+# internas (FYNDER_CUENTAS_INTERNAS, por defecto 1, 2 y 538) ni las de constructora.
+
+def _internos() -> List[int]:
+    crudo = os.getenv("FYNDER_CUENTAS_INTERNAS", "1,2,538")
+    return [int(x) for x in crudo.replace(" ", "").split(",") if x.isdigit()]
+
+
+def pulso() -> Dict[str, Any]:
+    internos = _internos()
+    with get_db() as db:
+        fila = fetch_one(db.cursor, """
+            WITH ag AS (SELECT id FROM chat_users WHERE id <> ALL(%(i)s) AND constructora_id IS NULL
+                                                     AND eliminada_at IS NULL),
+            act AS (
+                SELECT user_id u, created_at t FROM eventos_uso WHERE evento <> 'cuenta_creada'
+                UNION ALL SELECT c.user_id, m.fecha_creacion FROM mensajes_conversacion m
+                    JOIN conversaciones_busqueda c ON c.id = m.conversacion_id WHERE m.role = 'user'
+                UNION ALL SELECT user_id, created_at FROM mcp_tool_calls
+                UNION ALL SELECT user_id, created_at FROM desbloqueos
+            ),
+            busq AS (SELECT c.user_id u, m.fecha_creacion t FROM mensajes_conversacion m
+                     JOIN conversaciones_busqueda c ON c.id = m.conversacion_id WHERE m.role = 'user'),
+            listas AS (SELECT user_id u, created_at t FROM shared_property_selections),
+            cont AS (SELECT user_id u, created_at t, estado FROM desbloqueos)
+            SELECT
+              (SELECT COUNT(DISTINCT u) FROM act WHERE u IN (SELECT id FROM ag) AND t >= NOW() - INTERVAL '7 days') AS activos,
+              (SELECT COUNT(DISTINCT u) FROM act WHERE u IN (SELECT id FROM ag) AND t >= NOW() - INTERVAL '14 days'
+                                                   AND t < NOW() - INTERVAL '7 days') AS activos_ant,
+              (SELECT COUNT(*) FROM busq WHERE u IN (SELECT id FROM ag) AND t >= NOW() - INTERVAL '7 days') AS busquedas,
+              (SELECT COUNT(*) FROM busq WHERE u IN (SELECT id FROM ag) AND t >= NOW() - INTERVAL '14 days'
+                                          AND t < NOW() - INTERVAL '7 days') AS busquedas_ant,
+              (SELECT COUNT(*) FROM listas WHERE u IN (SELECT id FROM ag) AND t >= NOW() - INTERVAL '7 days') AS listas,
+              (SELECT COUNT(*) FROM listas WHERE u IN (SELECT id FROM ag) AND t >= NOW() - INTERVAL '14 days'
+                                            AND t < NOW() - INTERVAL '7 days') AS listas_ant,
+              (SELECT COUNT(*) FROM cont WHERE u IN (SELECT id FROM ag) AND t >= NOW() - INTERVAL '7 days') AS contactos,
+              (SELECT COUNT(*) FROM cont WHERE u IN (SELECT id FROM ag) AND t >= NOW() - INTERVAL '14 days'
+                                          AND t < NOW() - INTERVAL '7 days') AS contactos_ant,
+              (SELECT COUNT(*) FROM cont WHERE u IN (SELECT id FROM ag) AND estado = 'reembolsado'
+                                          AND t >= NOW() - INTERVAL '7 days') AS devueltos,
+              (SELECT COUNT(*) FROM cont WHERE u IN (SELECT id FROM ag) AND estado = 'reembolsado'
+                                          AND t >= NOW() - INTERVAL '14 days' AND t < NOW() - INTERVAL '7 days') AS devueltos_ant
+        """, {"i": internos})
+    f = {k: int(v or 0) for k, v in dict(fila or {}).items()}
+
+    def pct(dev: int, tot: int) -> Optional[int]:
+        return round(100 * dev / tot) if tot else None
+
+    return {
+        "agentes_activos": {"valor": f["activos"], "antes": f["activos_ant"]},
+        "busquedas": {"valor": f["busquedas"], "antes": f["busquedas_ant"]},
+        "listas_compartidas": {"valor": f["listas"], "antes": f["listas_ant"]},
+        "contactos_abiertos": {"valor": f["contactos"], "antes": f["contactos_ant"]},
+        # Menos es mejor: % de contactos devueltos (no servían).
+        "contactos_devueltos_pct": {"valor": pct(f["devueltos"], f["contactos"]),
+                                    "antes": pct(f["devueltos_ant"], f["contactos_ant"]),
+                                    "n": f["devueltos"]},
+        "internos_excluidos": internos,
+    }
+
+
 # ── PostHog ────────────────────────────────────────────────────────────────
 
 _CACHE: Dict[Tuple[str, int], Tuple[float, Any]] = {}

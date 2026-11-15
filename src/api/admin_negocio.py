@@ -305,6 +305,16 @@ def tablero():
         return _fallo(e, 'tablero')
 
 
+@admin_negocio_bp.route('/tablero/pulso', methods=['GET'])
+def tablero_pulso():
+    """Pulso de la semana: 5 números de los últimos 7 días contra los 7 anteriores, sin cuentas internas."""
+    try:
+        from src.services.tablero_service import pulso
+        return _ok(pulso())
+    except Exception as e:  # noqa: BLE001
+        return _fallo(e, 'tablero_pulso')
+
+
 @admin_negocio_bp.route('/tablero/posthog', methods=['GET'])
 def tablero_posthog():
     """Embudo de la web, páginas y web vs MCP (PostHog; {configurado: false} sin llave)."""

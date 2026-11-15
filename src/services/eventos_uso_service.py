@@ -21,7 +21,8 @@ EVENTOS = {
     "cuenta_creada", "celular_verificado",
 }
 # De dónde llegó una cuenta nueva (?desde= en el registro).
-ORIGENES_REGISTRO = {"compartido", "landing", "pagina_agente", "informe", "instagram", "mcp"}
+ORIGENES_REGISTRO = {"compartido", "landing", "pagina_agente", "informe", "instagram", "mcp",
+                     "whatsapp", "linkedin", "facebook", "tiktok", "google"}
 _MAX_LOTE = 30
 
 

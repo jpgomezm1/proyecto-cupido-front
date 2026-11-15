@@ -23,6 +23,12 @@ CANALES = {
     "red": "Red (precargadas)",
     "compartido": "Páginas compartidas",
     "instagram": "Instagram",
+    # 15-nov-2026: con UTM en los links (?utm_source=…) se distinguen más canales; antes todo era «directo».
+    "whatsapp": "Links por WhatsApp",
+    "linkedin": "LinkedIn",
+    "facebook": "Facebook",
+    "tiktok": "TikTok",
+    "google": "Google",
     "landing": "Landing",
     "pagina_agente": "Página de un agente",
     "informe": "Informe de captación",
@@ -63,7 +69,8 @@ SELECT u.id, u.fecha_creacion,
          WHEN EXISTS (SELECT 1 FROM ventas_agentes v WHERE v.enviado_at IS NOT NULL
                         AND (v.user_id = u.id OR (v.telefono_10 <> '' AND v.telefono_10 = {_TEL10.format(c='u.telefono')}))) THEN 'ventas'
          WHEN u.origen = 'provision' THEN 'red'
-         WHEN r.desde IN ('compartido', 'instagram', 'landing', 'pagina_agente', 'informe') THEN r.desde
+         WHEN r.desde IN ('compartido', 'instagram', 'whatsapp', 'linkedin', 'facebook', 'tiktok', 'google',
+                          'landing', 'pagina_agente', 'informe') THEN r.desde
          ELSE 'directo'
        END AS canal
 FROM chat_users u
