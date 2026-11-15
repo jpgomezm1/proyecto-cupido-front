@@ -37,7 +37,8 @@ from typing import Any, Dict, List, Optional, Tuple
 from src.services.db import fetch_all, get_db
 from src.services.ficha_service import CARACTERISTICAS, ESTADOS, TIPOS
 
-MODELO = os.getenv("FYNDER_MODELO_BUSQUEDA", "claude-haiku-4-5")
+from src.core.modelos import BARATO, ajustes
+MODELO = os.getenv("FYNDER_MODELO_BUSQUEDA", BARATO)
 MODELO_RESPALDO = os.getenv("FYNDER_MODELO_BUSQUEDA_RESPALDO", "claude-sonnet-4-6")
 TRM = float(os.getenv("FYNDER_TRM_COP", "4000"))  # pesos por dólar para pedidos en USD
 
@@ -159,7 +160,7 @@ def _llamar(modelo: str, mensajes: List[dict]) -> Dict[str, Any]:
     r = cliente.messages.create(
         model=modelo, max_tokens=1200,
         system=[{"type": "text", "text": _SISTEMA_PEDIDO, "cache_control": {"type": "ephemeral"}}],
-        tools=[_HERRAMIENTA], tool_choice={"type": "tool", "name": "pedido"},
+        tools=[_HERRAMIENTA], tool_choice={"type": "tool", "name": "pedido"}, **ajustes(modelo),
         messages=mensajes,
     )
     try:
@@ -811,7 +812,7 @@ def reordenar_ia(texto: str, resultados: List[Dict[str, Any]], n: int = 25) -> L
     try:
         r = anthropic.Anthropic().messages.create(
             model=MODELO, max_tokens=2500, system=_SISTEMA_RERANK,
-            tools=[_HERR_RERANK], tool_choice={"type": "tool", "name": "calificar"},
+            tools=[_HERR_RERANK], tool_choice={"type": "tool", "name": "calificar"}, **ajustes(MODELO),
             messages=[{"role": "user", "content": f"PEDIDO:\n{texto}\n\nCANDIDATOS:\n{lista}"}])
         notas = {c["id"]: c for c in next(b for b in r.content if b.type == "tool_use").input["calificaciones"]}
     except Exception:  # noqa: BLE001 — sin el segundo paso queda el orden del puntaje

@@ -24,7 +24,8 @@ from typing import Any, Dict, List, Optional
 
 from src.services.db import get_db, fetch_all
 
-MODELO = os.getenv("FYNDER_MODELO_PEDIDOS", "claude-haiku-4-5")
+from src.core.modelos import BARATO, ajustes
+MODELO = os.getenv("FYNDER_MODELO_PEDIDOS", BARATO)
 VERSION = 2
 
 _TIPOS = ["apartamento", "apartaestudio", "casa", "casa campestre", "penthouse", "duplex",
@@ -106,6 +107,7 @@ def _extraer(texto: str, schema: Dict[str, Any], nombre: str, instruccion: str,
         tools=[{"name": nombre, "description": instruccion, "input_schema": schema, **cache}],
         tool_choice={"type": "tool", "name": nombre},
         messages=[{"role": "user", "content": texto[:4000]}],
+        **ajustes(MODELO),
     )
     from src.core.ai_usage_tracker import registrar
     registrar(resp, MODELO, f"pedidos_{nombre}", "pedidos_ia._extraer", t0)

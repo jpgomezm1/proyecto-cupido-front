@@ -28,7 +28,8 @@ from urllib.parse import unquote, urlparse
 
 from src.services.db import fetch_all, get_db
 
-MODELO = os.getenv("FYNDER_MODELO_FICHA", "claude-haiku-4-5")
+from src.core.modelos import BARATO, ajustes
+MODELO = os.getenv("FYNDER_MODELO_FICHA", BARATO)
 VERSION = 1
 
 TIPOS = ["apartamento", "apartaestudio", "casa", "casa_campestre", "finca", "lote",
@@ -303,7 +304,7 @@ def _llamar_ia(cliente, p: Dict[str, Any], pista: Dict[str, Any]) -> Dict[str, A
     t0 = time.time()
     r = cliente.messages.create(
         model=MODELO, max_tokens=700, system=_SISTEMA,
-        tools=[_HERRAMIENTA], tool_choice={"type": "tool", "name": "ficha"},
+        tools=[_HERRAMIENTA], tool_choice={"type": "tool", "name": "ficha"}, **ajustes(MODELO),
         messages=[{"role": "user", "content": _texto_para_ia(p, pista)}],
     )
     try:

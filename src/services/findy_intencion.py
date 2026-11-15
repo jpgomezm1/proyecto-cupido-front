@@ -93,7 +93,8 @@ def _con_ia(texto: str, modo_previo: Optional[str]) -> Optional[str]:
         t0 = time.time()
         r = anthropic.Anthropic().messages.create(
             model=MODELO, max_tokens=50, system=_SISTEMA, tools=[_HERRAMIENTA],
-            tool_choice={"type": "tool", "name": "intencion"}, messages=[{"role": "user", "content": contenido}])
+            tool_choice={"type": "tool", "name": "intencion"}, messages=[{"role": "user", "content": contenido}],
+            **__import__("src.core.modelos", fromlist=["ajustes"]).ajustes(MODELO))
         registrar(r, MODELO, "findy_intencion", "findy_intencion._con_ia", t0)
         modo = next(b for b in r.content if b.type == "tool_use").input.get("modo")
         return modo if modo in MODOS else None

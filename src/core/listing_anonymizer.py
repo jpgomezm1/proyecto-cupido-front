@@ -25,7 +25,8 @@ import time
 from datetime import datetime
 
 ANONIMIZADO_VERSION = 1
-DEFAULT_MODEL = 'claude-haiku-4-5-20251001'  # rapido y economico para escala
+from src.core.modelos import BARATO, ajustes
+DEFAULT_MODEL = os.getenv('FYNDER_MODELO_ANONIMIZAR', BARATO)  # tarea de volumen: el modelo barato
 
 _client = None
 
@@ -155,6 +156,7 @@ def rewrite_listing(prop, model=DEFAULT_MODEL):
         model=model,
         max_tokens=1200,
         messages=[{"role": "user", "content": prompt}],
+        **ajustes(model),
     )
 
     # Tracking de costo (consistente con el resto del codebase)
