@@ -466,10 +466,11 @@ class PropertyNormalizer:
         return None
 
     @staticmethod
-    def limpiar_titulo_propiedad(titulo: str, use_ai: bool = True) -> str:
+    def limpiar_titulo_propiedad(titulo: str, use_ai: bool = False) -> str:
         """
         Limpia el título de una propiedad quitando palabras como "Venta", "Arriendo", etc.
-        Usa AI (Claude) para un procesamiento más inteligente.
+        15-nov-2026: por defecto SOLO con reglas (use_ai=False). Se llamaba a la IA en cada link
+        capturado (~9.000 al mes) y el título igual lo reescribe después el anonimizador.
 
         Ejemplos:
             - "Venta Apartamento Rionegro - Porvenir" → "Apartamento Rionegro - Porvenir"

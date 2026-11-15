@@ -88,9 +88,13 @@ def _con_ia(texto: str, modo_previo: Optional[str]) -> Optional[str]:
         import anthropic
         from src.services.busqueda import MODELO
         contenido = (f"Modo anterior de la conversación: {modo_previo}\n\n" if modo_previo else "") + texto[:1500]
+        import time
+        from src.core.ai_usage_tracker import registrar
+        t0 = time.time()
         r = anthropic.Anthropic().messages.create(
             model=MODELO, max_tokens=50, system=_SISTEMA, tools=[_HERRAMIENTA],
             tool_choice={"type": "tool", "name": "intencion"}, messages=[{"role": "user", "content": contenido}])
+        registrar(r, MODELO, "findy_intencion", "findy_intencion._con_ia", t0)
         modo = next(b for b in r.content if b.type == "tool_use").input.get("modo")
         return modo if modo in MODOS else None
     except Exception as e:  # noqa: BLE001 — sin IA, se busca inmuebles

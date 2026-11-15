@@ -81,6 +81,40 @@ class DatabaseManager:
             self.conn.rollback()
             return False
 
+    def _reusar_anonimizado(self, property_data):
+        """Si este código ya está guardado y anonimizado con el mismo texto de origen, copia el título y la
+        descripción anonimizados en vez de volver a pedirlos a la IA. Nunca lanza."""
+        codigo = property_data.get('codigo_propiedad')
+        if not codigo:
+            return False
+        try:
+            self.cursor.execute(
+                """SELECT titulo, descripcion, titulo_original, descripcion_original,
+                          anonimizado_version, anonimizado_at
+                   FROM propiedades WHERE codigo_propiedad = %s AND anonimizado_version IS NOT NULL""",
+                (codigo,))
+            fila = self.cursor.fetchone()
+        except Exception as e:  # noqa: BLE001
+            print(f"[insert_property] no pude revisar el anonimizado previo: {e}")
+            try:
+                self.conn.rollback()
+            except Exception:  # noqa: BLE001
+                pass
+            return False
+        if not fila:
+            return False
+        norm = lambda t: " ".join((t or "").split())  # noqa: E731
+        if norm(fila['descripcion_original']) != norm(property_data.get('descripcion')):
+            return False  # el aviso cambió en el portal: se anonimiza de nuevo
+        property_data['titulo'] = fila['titulo']
+        property_data['descripcion'] = fila['descripcion']
+        property_data['descripcion_length'] = len(fila['descripcion'] or '')
+        property_data['titulo_original'] = fila['titulo_original']
+        property_data['descripcion_original'] = fila['descripcion_original']
+        property_data['anonimizado_version'] = fila['anonimizado_version']
+        property_data['anonimizado_at'] = fila['anonimizado_at']
+        return True
+
     def insert_property(self, property_data):
         """
         Inserta una propiedad en la base de datos (con soporte para campos AI)
@@ -96,6 +130,11 @@ class DatabaseManager:
             # no coincida con el del portal de origen (evita que se rastree la
             # propiedad en otros portales). Defensivo: si falla, guarda el texto
             # original sin marcar y la migracion masiva lo corrige luego.
+            # 15-nov-2026: 8 de cada 10 links de los grupos ya están en Fynder. Si el aviso ya se
+            # anonimizó y el portal trae el mismo texto, se reutiliza lo que ya está (antes se pagaba
+            # otra llamada a la IA en cada repetido: ~10.000 al mes, el 70 % del gasto de IA de Fynder).
+            if not property_data.get('anonimizado_version'):
+                self._reusar_anonimizado(property_data)
             if not property_data.get('anonimizado_version'):
                 try:
                     from src.core.listing_anonymizer import apply_anonymization

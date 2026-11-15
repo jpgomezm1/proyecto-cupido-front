@@ -19,6 +19,13 @@ PRICING = {
         'claude-sonnet-4-6': {'input': 3.00, 'output': 15.00},
         'claude-haiku-4-5-20251001': {'input': 1.00, 'output': 5.00},
         'claude-haiku-4-5': {'input': 1.00, 'output': 5.00},
+        # 15-nov-2026: los modelos actuales (antes salían con costo 0 en el registro)
+        'claude-haiku-5-5': {'input': 0.10, 'output': 0.50},
+        'claude-sonnet-5-5': {'input': 2.00, 'output': 10.00},
+        'claude-sonnet-5': {'input': 2.00, 'output': 10.00},
+        'claude-opus-5-5': {'input': 4.00, 'output': 20.00},
+        'claude-opus-5': {'input': 5.00, 'output': 25.00},
+        'claude-opus-4-8': {'input': 5.00, 'output': 25.00},
         'claude-3-opus-20240229': {'input': 15.00, 'output': 75.00},
         'claude-3-sonnet-20240229': {'input': 3.00, 'output': 15.00},
         'claude-3-haiku-20240307': {'input': 0.25, 'output': 1.25},
@@ -253,3 +260,13 @@ def get_ai_tracker(application: str = 'cupido_backend') -> AIUsageTracker:
     if _tracker is None:
         _tracker = AIUsageTracker(application)
     return _tracker
+
+
+def registrar(response: Any, model: str, usage_type: str, function_name: str, start_time: float,
+              context: Optional[Dict[str, Any]] = None) -> None:
+    """Registra una llamada a Anthropic en ai_usage_log sin romper nunca a quien llama (15-nov-2026)."""
+    try:
+        get_ai_tracker().track_anthropic_response(model=model, usage_type=usage_type, function_name=function_name,
+                                                  response=response, start_time=start_time, context=context)
+    except Exception as e:  # noqa: BLE001
+        print(f"[AITracker] no se pudo registrar {usage_type}: {e}")

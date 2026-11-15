@@ -265,6 +265,8 @@ class WhatsAppBot:
             import anthropic
             client = anthropic.Anthropic(api_key=os.getenv('ANTHROPIC_API_KEY', ''))
 
+            import time as _t
+            _t0 = _t.time()
             response = client.messages.create(
                 model="claude-haiku-4-5-20251001",
                 max_tokens=50,
@@ -282,6 +284,8 @@ class WhatsAppBot:
 Mensaje: {texto_pedido[:500]}"""
                 }]
             )
+            from src.core.ai_usage_tracker import registrar
+            registrar(response, "claude-haiku-4-5-20251001", "pedido_presupuesto", "WhatsAppBot", _t0)
 
             try:
                 val = int(response.content[0].text.strip().replace('.', '').replace(',', ''))
@@ -403,6 +407,8 @@ Mensaje: {texto_pedido[:500]}"""
             import anthropic
             client = anthropic.Anthropic(api_key=os.getenv('ANTHROPIC_API_KEY', ''))
 
+            import time as _t
+            _t0 = _t.time()
             response = client.messages.create(
                 model="claude-haiku-4-5-20251001",
                 max_tokens=100,
@@ -433,6 +439,8 @@ Mensaje:
 {texto_pedido}"""
                 }]
             )
+            from src.core.ai_usage_tracker import registrar
+            registrar(response, "claude-haiku-4-5-20251001", "pedido_clasificar", "WhatsAppBot", _t0)
 
             resultado = response.content[0].text.strip()
             lineas = resultado.split('\n')

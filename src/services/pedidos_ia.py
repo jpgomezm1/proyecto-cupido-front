@@ -18,6 +18,7 @@ de Flask (lo usa también el MCP).
 """
 import json
 import os
+import time
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Dict, List, Optional
 
@@ -97,6 +98,7 @@ def _extraer(texto: str, schema: Dict[str, Any], nombre: str, instruccion: str,
     # Con `sistema` (la extracción v2, ~5 mil tokens de esquema e instrucciones idénticos en cada pedido) se
     # cachea: la re-extracción de un lote paga esa parte a una décima del precio.
     cache = {"cache_control": {"type": "ephemeral"}} if sistema else {}
+    t0 = time.time()
     resp = _cliente().messages.create(
         model=MODELO,
         max_tokens=max_tokens,
@@ -105,6 +107,8 @@ def _extraer(texto: str, schema: Dict[str, Any], nombre: str, instruccion: str,
         tool_choice={"type": "tool", "name": nombre},
         messages=[{"role": "user", "content": texto[:4000]}],
     )
+    from src.core.ai_usage_tracker import registrar
+    registrar(resp, MODELO, f"pedidos_{nombre}", "pedidos_ia._extraer", t0)
     for bloque in resp.content:
         if getattr(bloque, "type", None) == "tool_use":
             return dict(bloque.input)
