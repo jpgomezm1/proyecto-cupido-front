@@ -196,7 +196,7 @@ def funciones(dias: int = 30) -> Dict[str, Any]:
 # Secciones de la app del agente por ruta (/app/<seccion>).
 SECCIONES = {"": "Inicio", "findy": "Findy", "mercado": "Mercado", "clientes": "Negocios", "inmuebles": "Mis inmuebles",
              "cuenta": "Mi cuenta", "conectar-ia": "Conectar su IA", "pagina": "Mi página (quitada)",
-             "verificar-celular": "Verificar celular", "constructora": "Constructora"}
+             "verificar-celular": "Verificar celular", "constructora": "Constructora", "bienvenida": "Bienvenida"}
 
 _CACHE: Dict[Tuple[str, int], Tuple[float, Any]] = {}
 _TTL = 600
