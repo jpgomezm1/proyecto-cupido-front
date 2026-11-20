@@ -398,6 +398,7 @@ def get_properties():
 
         # Convertir a formato JSON compatible
         properties_list = []
+        lugares = _lugares([prop.get('id') for prop in properties])
         for prop in properties:
             # prop ya es un diccionario (RealDictCursor)
             prop_dict = {
@@ -407,7 +408,8 @@ def get_properties():
                 'type': prop.get('type'),
                 'price_cop': prop.get('price_cop'),
                 'city': prop.get('city'),
-                'barrio': prop.get('barrio'),
+                'barrio': (lugares.get(prop.get('id')) or {}).get('etiqueta') or prop.get('barrio'),
+                'niveles': _niveles(prop),
                 'zone': prop.get('zone'),
                 'area_m2': prop.get('area_m2'),
                 'bedrooms': prop.get('bedrooms'),
@@ -586,7 +588,8 @@ def get_property_by_slug(slug: str):
             'type': prop.get('type'),
             'price_cop': prop.get('price_cop'),
             'city': prop.get('city'),
-            'barrio': prop.get('barrio'),
+            'barrio': (_lugares([prop.get('id')]).get(prop.get('id')) or {}).get('etiqueta') or prop.get('barrio'),
+            'niveles': _niveles(prop),
             'zone': prop.get('zone'),
             'area_m2': prop.get('area_m2'),
             'bedrooms': prop.get('bedrooms'),
@@ -2483,3 +2486,18 @@ REGLAS ESTRICTAS DE FORMATO:
                 db.close()
             except Exception:
                 pass
+
+
+def _lugares(ids):
+    """Barrio del catálogo («Los Balsos · El Poblado») en lugar de la zona genérica del portal."""
+    try:
+        from src.services.barrios_service import ubicaciones
+        return ubicaciones(ids)
+    except Exception:  # noqa: BLE001 — sin catálogo se muestra la zona del portal
+        return {}
+
+
+def _niveles(prop):
+    """Niveles de una casa sacados del título o la descripción (None si no lo dice)."""
+    from src.services.ficha_service import niveles
+    return niveles(prop.get('type'), prop.get('title'), prop.get('description'))

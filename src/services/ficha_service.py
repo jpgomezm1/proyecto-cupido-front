@@ -178,6 +178,27 @@ _REGLAS_CARACT = {
 }
 
 
+# Niveles de una casa (feedback VIP 19-nov: «para no gastar una llave preguntando»).
+_NIVELES = [rf"\b{_N}\s+(?:niveles|nivel|plantas|planta|pisos)\b(?!\s+(?:el[eé]ctric|de\b))", r"\bniveles:?\s*(\d)\b"]
+_UN_NIVEL = r"\b(?:un|una|de un)\s+sol[oa]\s+(?:nivel|planta|piso)\b|\bplanta\s+[úu]nica\b"
+
+
+def niveles(tipo: Optional[str], *textos: Optional[str]) -> Optional[int]:
+    """Cuántos niveles tiene una casa, si el título o la descripción lo dicen. None si no es casa o no lo dice."""
+    if "casa" not in (tipo or "").lower():
+        return None
+    t = " ".join(x for x in textos if x).lower()
+    if re.search(_UN_NIVEL, t):
+        return 1
+    for patron in _NIVELES:
+        m = re.search(patron, t)
+        if m:
+            n = _n(m.group(1))
+            if n and 1 <= n <= 6:
+                return n
+    return None
+
+
 def desde_texto(p: Dict[str, Any]) -> Dict[str, Any]:
     """Números y características que se leen con reglas del título y la descripción."""
     t = f"{p.get('titulo') or ''}. {p.get('descripcion') or ''}".lower()

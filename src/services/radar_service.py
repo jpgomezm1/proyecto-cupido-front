@@ -16,6 +16,7 @@ Solo SQL y estadística: no usa IA, no tiene costo por consulta. El inventario y
 las medianas se cachean unos minutos porque cambian despacio.
 """
 
+import re
 import threading
 import time
 from collections import Counter, defaultdict
@@ -341,8 +342,21 @@ def clase_tipo(tipo: Optional[str]) -> Optional[str]:
     return None
 
 
+# Proyectos sobre planos y cesiones de derechos: su m² no se compara con el de usados y la
+# administración muchas veces aún no está fijada (feedback VIP 18-nov).
+_PROYECTO = re.compile(r"sobre\s+planos?|cesi[oó]n\s+de\s+derechos?|pre-?venta|en\s+construcci[oó]n|proyecto\s+nuevo",
+                       re.IGNORECASE)
+
+
+def es_proyecto(p: Dict[str, Any]) -> bool:
+    """Si el aviso dice que es sobre planos, cesión de derechos, preventa o en construcción."""
+    return bool(_PROYECTO.search(f"{p.get('titulo') or ''} {p.get('descripcion') or ''}"))
+
+
 def datos_faltantes(p: Dict[str, Any]) -> List[str]:
-    fuera = _NO_APLICA.get(clase_tipo(p.get("tipo_propiedad")), set())
+    fuera = set(_NO_APLICA.get(clase_tipo(p.get("tipo_propiedad")), set()))
+    if es_proyecto(p):
+        fuera.add("administracion")
     return [et for k, et, cero_vale in _DATOS
             if k not in fuera and (p.get(k) is None if cero_vale else not p.get(k))]
 
@@ -400,20 +414,25 @@ def calidad(property_id: int, tel10: str) -> Dict[str, Any]:
                           "hab": p.get("habitaciones"), "ano": (validada or {}).get("ano"),
                           "barrio_id": (validada or {}).get("barrio_id"), "clave": busqueda._clave(barrio),
                           "barrio": (validada or {}).get("barrio_nombre") or barrio})
-    if comp:
+    # El precio lo decide el propietario: se muestra como consejo y no resta puntos (feedback VIP 18-nov).
+    if es_proyecto(p):
+        chequeo("precio", 0, True,
+                "Proyecto sobre planos o cesión de derechos: su precio no se compara con inmuebles usados.", "")
+    elif comp:
         ppm = p["precio"] / p["area_construida"]
         dif = ppm / comp["mediana_m2"] - 1
         precio_zona = {"precio_m2": round(ppm), "mediana_m2_zona": round(comp["mediana_m2"]), "comparables": comp["n"],
                        "diferencia_pct": round(dif * 100, 1), "zona": (validada or {}).get("barrio_nombre") or barrio,
                        "criterio": comp["criterio"], "ejemplos": comp["ejemplos"]}
         frente = f"{comp['n']} {comp['criterio']}"
-        chequeo("precio", 20, dif <= 0.15,
+        chequeo("precio", 0, dif <= 0.15,
                 f"Precio en línea con {frente}." if dif >= -0.15
                 else f"Precio por debajo de {frente}: es un buen argumento de venta.",
-                f"Su metro está {round(dif * 100)} % por encima de {frente}; puede tardar en moverse.",
+                f"Su metro está {round(dif * 100)} % por encima de {frente}; puede tardar en moverse."
+                " Es un consejo: no le resta puntos al aviso.",
                 "revisar_precio")
     else:
-        chequeo("precio", 20, True, "Pocos inmuebles parecidos (mismo tipo y tamaño) en su zona para comparar el precio.", "")
+        chequeo("precio", 0, True, "Pocos inmuebles parecidos (mismo tipo y tamaño) en su zona para comparar el precio.", "")
 
     # Que Fynder no haya pasado a revisarlo no es culpa del aviso: se informa, sin restar (feedback VIP 5-nov).
     fv = (validada or {}).get("fecha_ultima_validacion")

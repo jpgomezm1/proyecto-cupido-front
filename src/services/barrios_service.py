@@ -419,6 +419,32 @@ def resolver(texto: Optional[str], municipios: Iterable[str] = ()) -> Optional[D
     return None
 
 
+def etiqueta(nombre: Optional[str], comuna: Optional[str], tipo: Optional[str] = None) -> Optional[str]:
+    """«Los Balsos · El Poblado»: el barrio del catálogo y su sector (la comuna sin número), si dice algo más."""
+    if not nombre:
+        return None
+    sector = re.sub(r"^\s*\d+\s*-\s*", "", comuna or "").strip()
+    if tipo != "sector" and sector and clave(sector) != clave(nombre):
+        return f"{nombre} · {sector}"
+    return nombre
+
+
+def ubicaciones(ids: Iterable[Any]) -> Dict[Any, Dict[str, Any]]:
+    """Barrio del catálogo de cada inmueble: {id: {barrio, sector, municipio, etiqueta}}. Feedback VIP 19-nov:
+    la zona que trae el portal casi siempre es genérica («Poblado», «Medellín»)."""
+    ids = [i for i in ids if i is not None]
+    if not ids:
+        return {}
+    with get_db() as db:
+        filas = fetch_all(db.cursor, """
+            SELECT pb.propiedad_id AS id, b.nombre, b.comuna, b.tipo, b.municipio
+            FROM propiedad_barrio pb JOIN barrios b ON b.id = pb.barrio_id
+            WHERE pb.propiedad_id = ANY(%s)""", (list(ids),))
+    return {f["id"]: {"barrio": f["nombre"], "municipio": f["municipio"],
+                      "sector": re.sub(r"^\s*\d+\s*-\s*", "", f["comuna"] or "").strip() or None,
+                      "etiqueta": etiqueta(f["nombre"], f["comuna"], f["tipo"])} for f in filas}
+
+
 def entre(a: Dict[str, Any], b: Dict[str, Any]) -> List[Dict[str, Any]]:
     """Barrios entre `a` y `b` (filas del catálogo), del más pegado a la línea al menos; sin `a` ni `b`."""
     pa, pb = (a["lat"], a["lng"]), (b["lat"], b["lng"])

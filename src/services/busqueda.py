@@ -36,6 +36,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from src.services.db import fetch_all, get_db
 from src.services.ficha_service import CARACTERISTICAS, ESTADOS, TIPOS
+from src.services.ficha_service import niveles as niveles_casa
 
 from src.core.modelos import BARATO, ajustes
 MODELO = os.getenv("FYNDER_MODELO_BUSQUEDA", BARATO)
@@ -1079,16 +1080,25 @@ def buscar_compat(texto: str, previo: Optional[Dict[str, Any]] = None, limite: i
         precios = cambios_de_precio(ids)
     except Exception:  # noqa: BLE001 — sin la migración 052 se busca igual
         precios = {}
+    try:
+        from src.services.barrios_service import ubicaciones
+        lugares = ubicaciones(ids)
+    except Exception:  # noqa: BLE001 — sin catálogo se muestra la zona del portal
+        lugares = {}
     for x in r["resultados"]:
         f = filas.get(x["id"])
         if not f:
             continue
         # Lo que la publicación no trae lo completa la ficha (barrio, habitaciones…).
-        f = {**f, "zona": f.get("zona") or x.get("barrio"), "ciudad": f.get("ciudad") or x.get("ciudad"),
+        lugar = lugares.get(x["id"]) or {}
+        f = {**f, "zona": lugar.get("etiqueta") or f.get("zona") or x.get("barrio"),
+             "zona_portal": f.get("zona"), "barrio": lugar.get("barrio"), "sector": lugar.get("sector"),
+             "ciudad": f.get("ciudad") or lugar.get("municipio") or x.get("ciudad"),
              "tipo_propiedad": f.get("tipo_propiedad") or (x.get("tipo") or "").capitalize() or None,
              "habitaciones": f.get("habitaciones") or x.get("habitaciones"),
              "banos": f.get("banos") or x.get("banos"),
              "area_construida": f.get("area_construida") or x.get("area")}
+        f["niveles"] = niveles_casa(f.get("tipo_propiedad"), f.get("titulo"), f.get("descripcion"))
         f.update(precios.get(x["id"], {}))
         # Frescura: sin esto la tarjeta dice «Sin verificar» aunque se haya verificado ayer.
         from src.services.property_service import frescura
