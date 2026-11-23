@@ -204,6 +204,7 @@ if __name__ == '__main__':
             try:
                 from src.services import constructora_service
                 print(f"[CONSTRUCTORA] {constructora_service.detectar()}")
+                print(f"[CONSTRUCTORA] resumen {constructora_service.enviar_resumenes()}")
             except Exception as e:  # noqa: BLE001 — sin la migración 085 no hace nada
                 _reportar("CONSTRUCTORA", e)
             # Encargos de Findy (mismo ciclo: también es SQL y puntaje, sin IA).

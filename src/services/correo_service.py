@@ -463,6 +463,34 @@ def resumen_alertas(nombre: str, email: str, alertas: List[Dict[str, Any]], mas_
     enviar(email, asunto, html_, texto, "resumen_alertas", **kw)
 
 
+def resumen_constructora(nombre: str, email: str, constructora: str, mejores: List[Dict[str, Any]],
+                         total: int, **kw) -> None:
+    """Resumen diario para la constructora: cuántos leads nuevos sin tomar y los mejores 3 (constructora_service)."""
+    n = _primer_nombre(nombre)
+    url = f"{_frontend()}/app/constructora"
+
+    def tarjeta(l: Dict[str, Any]) -> str:
+        proyectos = ", ".join(p.get("nombre", "") for p in (l.get("proyectos") or [])[:3])
+        return (f'<tr><td style="padding:12px 0;font-family:{FUENTE};border-bottom:1px solid #EEECE6;">'
+                f'<div style="font-size:15px;font-weight:600;color:{TEXTO};">{_e(l.get("busca") or "Pedido")}</div>'
+                f'<div style="font-size:13px;line-height:1.5;color:{SUAVE};margin-top:3px;">'
+                f'Encaja {round(l.get("score") or 0)} % · {_e(proyectos)}</div></td></tr>')
+
+    intro = (f"{'Llegó 1 lead nuevo' if total == 1 else f'Llegaron {total} leads nuevos'} para los proyectos de "
+             f"{_e(constructora)}.")
+    cuerpo = (_parrafo(f"{_e(n)}, estos son los que mejor encajan. El primero del equipo que lo toma se lo lleva.")
+              + f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">'
+              + "".join(tarjeta(l) for l in mejores) + "</table>"
+              + (_parrafo(f'<span style="color:#6B6B6B;">Y {total - len(mejores)} más en Fynder.</span>')
+                 if total > len(mejores) else ""))
+    html_ = _layout(preheader=intro, icono="findy-busca", eyebrow="Leads de Fynder", titulo="Compradores para tus proyectos",
+                    intro=intro, cuerpo=cuerpo, cta=("Ver los leads", url))
+    texto = (f"Hola {n}. {intro}\n\n" + "\n".join(f"- {l.get('busca')} ({round(l.get('score') or 0)} %)" for l in mejores)
+             + f"\n\n{url}")
+    asunto = f"🙋 {'1 lead nuevo' if total == 1 else f'{total} leads nuevos'} para {constructora}"
+    enviar(email, asunto, html_, texto, "resumen_constructora", **kw)
+
+
 def pago_rechazado(nombre: str, email: str, pago: Dict[str, Any], **kw) -> None:
     n = _primer_nombre(nombre)
     plan = pago.get("plan_nombre") or "tu plan"

@@ -23,6 +23,7 @@ from src.services.redact import redact_phones
 from src.services.textutils import format_cop, strip_accents
 
 DIAS_PEDIDOS = 120          # ventana de pedidos que se consideran (= vigencia de desbloqueo)
+SQL_ES_PEDIDO = "COALESCE(p.criterios->>'es_pedido', 'true') <> 'false'"   # la IA dijo que sí es un pedido
 PUNTAJE_MINIMO = 70          # semana 1: con 60 salían 250+ «pedidos que encajan» y nada sobresalía
 
 # ---------------------------------------------------------------------------
@@ -753,8 +754,10 @@ def buscar_compradores(cur, ficha: Dict[str, Any], user_id: Optional[int] = None
     if filas is not None:
         return _cruzar(cur, ficha, filas, user_id, limit)
     precio = ficha.get("precio")
+    # Sin los mensajes de los grupos que la IA marcó como «no es pedido» (saludos, bienvenidas, avisos):
+    # 22-nov-2026, eran el 18 % de los pedidos vigentes y encajaban con todo por «apartamento en Medellín».
     condiciones = ["p.criterios IS NOT NULL", "p.fecha_captura > NOW() - make_interval(days => %s)",
-                   "p.estado NOT IN ('retirado', 'reemplazado')"]
+                   "p.estado NOT IN ('retirado', 'reemplazado')", SQL_ES_PEDIDO]
     params: List[Any] = [dias]
     if precio:
         # Prefiltro barato: presupuesto desconocido o que alcance (techo 1.3x ya lo descarta puntuar)

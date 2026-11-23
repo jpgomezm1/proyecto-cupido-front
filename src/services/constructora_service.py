@@ -37,7 +37,11 @@ from src.services.redact import redact_phones
 from src.services.textutils import format_cop, strip_accents
 
 CACHE_SEGUNDOS = 15 * 60
-ESTADOS = ("nuevo", "contactado", "interesado", "descartado")
+ESTADOS = ("nuevo", "contactado", "interesado", "visita", "separo", "descartado")   # migración 088
+MOTIVOS_DESCARTE = ("ya_compro", "no_le_interesa", "presupuesto", "no_contesta", "no_es_pedido", "otro")
+# Un pedido de más de 60 días casi siempre ya se resolvió (lo vimos con los agentes): no se muestra.
+DIAS_LEAD = int(os.getenv("FYNDER_CONSTRUCTORA_DIAS", "60"))
+DIAS_VIEJO = 30             # de 31 a DIAS_LEAD días: «puede que ya compró»
 JEV_MINIMO = float(os.getenv("FYNDER_CONSTRUCTORA_JEV_MIN", "1.0"))   # 0..3: por debajo de «marginal», no se muestra
 HORAS_NUEVO = 48            # un lead lleva la etiqueta «Nuevo» durante este tiempo
 _cache: Dict[int, tuple] = {}
@@ -87,8 +91,8 @@ def _pedidos(cur) -> List[Dict[str, Any]]:
                {cs._SQL_DESBLOQUEABLE} AS desbloqueable
         FROM pedidos p
         WHERE p.criterios IS NOT NULL AND p.fecha_captura > NOW() - make_interval(days => %s)
-          AND p.estado NOT IN ('retirado', 'reemplazado')
-    """, (cs.DIAS_PEDIDOS,))
+          AND p.estado NOT IN ('retirado', 'reemplazado') AND {cs.SQL_ES_PEDIDO}
+    """, (min(DIAS_LEAD, cs.DIAS_PEDIDOS),))
 
 
 def _inmuebles(cur, constructora_id: int) -> List[Dict[str, Any]]:
@@ -188,8 +192,8 @@ def _cruce(cur, cid: int, refrescar: bool = False) -> Dict[str, Any]:
 
 def _estados(cur, cid: int) -> Dict[int, Dict[str, Any]]:
     return {f["pedido_id"]: f for f in fetch_all(cur, """
-        SELECT l.pedido_id, l.estado, l.nota, l.actualizado_at, l.asignado_a, l.asignado_at, l.detectado_at,
-               l.visible, l.jev, u.nombre AS asignado_nombre
+        SELECT l.pedido_id, l.estado, l.nota, l.motivo_descarte, l.actualizado_at, l.asignado_a, l.asignado_at,
+               l.detectado_at, l.visible, l.jev, u.nombre AS asignado_nombre
         FROM constructora_leads l LEFT JOIN chat_users u ON u.id = l.asignado_a
         WHERE l.constructora_id = %s
     """, (cid,))}
@@ -222,7 +226,7 @@ def _conteo(leads: Dict[int, Any], estados: Dict[int, Any], uid: Optional[int] =
             mios += 1
         else:
             equipo += 1
-    return {**n, "total": len(leads), "en_gestion": n["contactado"] + n["interesado"],
+    return {**n, "total": len(leads), "en_gestion": n["contactado"] + n["interesado"] + n["visita"],
             "libres": libres, "mios": mios, "equipo": equipo}
 
 
@@ -282,7 +286,8 @@ def proyecto(user_id: int, slug: str) -> Dict[str, Any]:
             "contacto_disponible": bool(tel10),
             "sin_contacto": None if tel10 else (
                 "Pidió no ser contactado" if contacto_usable(f.get("agente_telefono")) else "Sin un celular válido"),
-            "estado": e.get("estado") or "nuevo", "nota": e.get("nota"),
+            "estado": e.get("estado") or "nuevo", "nota": e.get("nota"), "motivo_descarte": e.get("motivo_descarte"),
+            "viejo": (x.get("dias") or 0) > DIAS_VIEJO,
             "estado_at": e["actualizado_at"].isoformat() if e.get("actualizado_at") else None,
             "asignado": {"id": asig, "nombre": e.get("asignado_nombre"), "mio": mio,
                          "desde": e["asignado_at"].isoformat() if e.get("asignado_at") else None} if asig else None,
@@ -383,13 +388,16 @@ def soltar(user_id: int, pedido_id: int) -> Dict[str, Any]:
     return {"pedido_id": pedido_id, "asignado_a": None}
 
 
-def marcar_lead(user_id: int, pedido_id: int, estado: Optional[str], nota: Optional[str] = None) -> Dict[str, Any]:
-    """En qué va un lead: nuevo · contactado · interesado · descartado (y una nota opcional).
+def marcar_lead(user_id: int, pedido_id: int, estado: Optional[str], nota: Optional[str] = None,
+                motivo: Optional[str] = None) -> Dict[str, Any]:
+    """En qué va un lead: nuevo · contactado · interesado · visita · separó · descartado (y una nota opcional).
+    Al descartar, el motivo (`MOTIVOS_DESCARTE`) dice qué leads no sirven.
 
     Solo lo marca quien lo tiene; si nadie lo tiene, marcarlo es tomarlo.
     """
     if estado not in ESTADOS:
         raise ConstructoraError("estado_invalido", "Estado no válido.")
+    motivo = motivo if estado == "descartado" and motivo in MOTIVOS_DESCARTE else None
     nota = (nota or "").strip()[:500] or None
     pedido_id = int(pedido_id)
     with get_db() as db:
@@ -397,23 +405,24 @@ def marcar_lead(user_id: int, pedido_id: int, estado: Optional[str], nota: Optio
         c = _exigir(cur, user_id)
         _lead_de(cur, c["id"], pedido_id)
         cur.execute("""
-            INSERT INTO constructora_leads (constructora_id, pedido_id, estado, nota, actualizado_por, actualizado_at,
-                                            asignado_a, asignado_at, detectado_at)
-            VALUES (%s, %s, %s, %s, %s, NOW(), %s, NOW(), NOW())
+            INSERT INTO constructora_leads (constructora_id, pedido_id, estado, nota, motivo_descarte, actualizado_por,
+                                            actualizado_at, asignado_a, asignado_at, detectado_at)
+            VALUES (%s, %s, %s, %s, %s, %s, NOW(), %s, NOW(), NOW())
             ON CONFLICT (constructora_id, pedido_id) DO UPDATE SET estado = EXCLUDED.estado,
                 nota = COALESCE(EXCLUDED.nota, constructora_leads.nota),
+                motivo_descarte = EXCLUDED.motivo_descarte,
                 actualizado_por = EXCLUDED.actualizado_por, actualizado_at = NOW(),
                 asignado_a = COALESCE(constructora_leads.asignado_a, EXCLUDED.asignado_a),
                 asignado_at = COALESCE(constructora_leads.asignado_at, NOW())
             WHERE constructora_leads.asignado_a IS NULL OR constructora_leads.asignado_a = EXCLUDED.asignado_a
-            RETURNING estado, nota
-        """, (c["id"], pedido_id, estado, nota, user_id, user_id))
+            RETURNING estado, nota, motivo_descarte
+        """, (c["id"], pedido_id, estado, nota, motivo, user_id, user_id))
         r = cur.fetchone()
         if not r:
             db.conn.rollback()
             raise _ya_tomado(cur, c["id"], pedido_id)
         db.conn.commit()
-    return {"pedido_id": pedido_id, "estado": r["estado"], "nota": r["nota"]}
+    return {"pedido_id": pedido_id, "estado": r["estado"], "nota": r["nota"], "motivo_descarte": r["motivo_descarte"]}
 
 
 # ── leads que llegan solos (worker) ───────────────────────────────────────
@@ -501,14 +510,15 @@ def novedades(user_id: int) -> Dict[str, Any]:
         filas = fetch_all(cur, """
             SELECT l.pedido_id, l.detectado_at, l.score, l.busca, l.proyectos, l.asignado_a, u.nombre AS asignado_nombre
             FROM constructora_leads l LEFT JOIN chat_users u ON u.id = l.asignado_a
+            JOIN pedidos p ON p.id = l.pedido_id AND COALESCE(p.criterios->>'es_pedido', 'true') <> 'false'
             WHERE l.constructora_id = %s AND l.visible AND l.busca IS NOT NULL
               AND l.detectado_at > NOW() - INTERVAL '14 days'
             ORDER BY l.detectado_at DESC LIMIT 15
         """, (c["id"],))
         sin_ver = scalar(cur, """
-            SELECT COUNT(*) FROM constructora_leads
-            WHERE constructora_id = %s AND visible AND busca IS NOT NULL AND asignado_a IS NULL
-              AND detectado_at > COALESCE(%s, NOW() - INTERVAL '14 days')
+            SELECT COUNT(*) FROM constructora_leads l JOIN pedidos p ON p.id = l.pedido_id AND COALESCE(p.criterios->>'es_pedido', 'true') <> 'false'
+            WHERE l.constructora_id = %s AND l.visible AND l.busca IS NOT NULL AND l.asignado_a IS NULL
+              AND l.detectado_at > COALESCE(%s, NOW() - INTERVAL '14 days')
         """, (c["id"], visto)) or 0
     return {
         "sin_ver": int(sin_ver),
@@ -527,6 +537,53 @@ def marcar_visto(user_id: int) -> Dict[str, Any]:
         db.cursor.execute("UPDATE chat_users SET constructora_visto_at = NOW() WHERE id = %s", (user_id,))
         db.conn.commit()
     return {"ok": True}
+
+
+# ── resumen diario por correo ─────────────────────────────────────────────
+
+HORA_RESUMEN = 7            # hora de Bogotá desde la que sale el resumen del día
+
+
+def enviar_resumenes() -> Dict[str, int]:
+    """Un correo al día por persona de la constructora con los leads nuevos sin tomar desde su último resumen
+    (o desde que miró la campana). Lo que hizo volver a los agentes fueron las alertas, no entrar a buscar."""
+    from src.services import correo_service
+    enviados = 0
+    with get_db() as db:
+        cur = db.cursor
+        hora = scalar(cur, "SELECT EXTRACT(HOUR FROM NOW() AT TIME ZONE 'America/Bogota')")
+        if hora is None or int(hora) < HORA_RESUMEN:
+            return {"correos": 0}
+        personas = fetch_all(cur, """
+            SELECT u.id, u.nombre, u.email, u.constructora_id, c.nombre AS constructora,
+                   GREATEST(u.constructora_resumen_at, u.constructora_visto_at) AS desde
+            FROM chat_users u JOIN constructoras c ON c.id = u.constructora_id AND c.activa
+            WHERE u.activo AND u.email IS NOT NULL AND u.eliminada_at IS NULL
+              AND (u.constructora_resumen_at IS NULL
+                   OR (u.constructora_resumen_at AT TIME ZONE 'America/Bogota')::date
+                      < (NOW() AT TIME ZONE 'America/Bogota')::date)
+        """)
+        for u in personas:
+            filas = fetch_all(cur, f"""
+                SELECT l.pedido_id, l.score, l.busca, l.proyectos, l.detectado_at
+                FROM constructora_leads l JOIN pedidos p ON p.id = l.pedido_id AND COALESCE(p.criterios->>'es_pedido', 'true') <> 'false'
+                WHERE l.constructora_id = %s AND l.visible AND l.busca IS NOT NULL AND l.asignado_a IS NULL
+                  AND l.estado = 'nuevo' AND p.fecha_captura > NOW() - make_interval(days => %s)
+                  AND l.detectado_at > COALESCE(%s, NOW() - INTERVAL '1 day')
+                ORDER BY l.score DESC NULLS LAST, l.detectado_at DESC
+            """, (u["constructora_id"], DIAS_LEAD, u["desde"]))
+            if not filas:
+                continue
+            try:
+                correo_service.resumen_constructora(u["nombre"], u["email"], u["constructora"], filas[:3], len(filas),
+                                                    esperar=True)
+            except Exception as e:  # noqa: BLE001 — un correo fallido no frena a los demás
+                print(f"[CONSTRUCTORA] resumen a {u['id']} falló: {e}")
+                continue
+            cur.execute("UPDATE chat_users SET constructora_resumen_at = NOW() WHERE id = %s", (u["id"],))
+            db.conn.commit()
+            enviados += 1
+    return {"correos": enviados}
 
 
 # ── equipo ────────────────────────────────────────────────────────────────

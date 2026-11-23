@@ -66,7 +66,8 @@ def precio(prop_id):
 def lead(pedido_id):
     uid = request.chat_user['id']
     body = request.get_json(silent=True) or {}
-    return _manejar(lambda: constructora_service.marcar_lead(uid, pedido_id, body.get('estado'), body.get('nota')),
+    return _manejar(lambda: constructora_service.marcar_lead(uid, pedido_id, body.get('estado'), body.get('nota'),
+                                                                body.get('motivo')),
                     'lead')
 
 
