@@ -45,6 +45,13 @@ _PROPIEDADES = re.compile(
     r"solicito|se busca|hay (algo|algun|alguna|apto))\b", re.I)
 
 
+# Refina la lista que acaba de ver: «de estos pedidos muéstrame solo los de La Frontera» (22-nov-2026:
+# el «muéstrame» lo mandaba a buscar inmuebles y daba 0).
+_SOBRE_LISTA = re.compile(
+    r"\b(estos|esos|estas|esas) (pedidos|compradores|clientes|leads|resultados|inmuebles|opciones)\b|"
+    r"\bsolo (los|las) que\b|\bfiltr(a|ame|ar|alos|alas)\b", re.I)
+
+
 def _plano(t: str) -> str:
     t = unicodedata.normalize("NFKD", t or "")
     return "".join(c for c in t if not unicodedata.combining(c)).lower()
@@ -59,6 +66,8 @@ def por_reglas(texto: str, modo_previo: Optional[str] = None) -> Tuple[Optional[
         return "compradores", "link_o_codigo"
     if _COMPRADORES_FUERTE.search(t):
         return "compradores", "quien_busca"
+    if modo_previo in ("propiedades", "compradores") and _SOBRE_LISTA.search(t):
+        return modo_previo, "refina_lista"
     cliente = re.search(r"\b(cliente|clienta)\b", t)
     if _ANALISIS.search(t) and not (cliente and re.search(r"\bbusc", t)):
         return "analisis", "pregunta_de_mercado"

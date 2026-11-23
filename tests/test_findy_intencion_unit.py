@@ -41,6 +41,11 @@ CASOS = [
     ("Quita lo del ascensor.", "propiedades", "propiedades"),
     ("Mejor solo en Laureles y súbele a $700 millones.", "propiedades", "propiedades"),
     ("¿Y en Belén?", "preanalisis", "analisis"),
+    # Refinar la lista que acaba de ver (22-nov-2026)
+    ("de estos pedidos muestrame solo los que buscan en el sector de la frontera y el campestre", "compradores", "compradores"),
+    ("Muéstrame solo los que tengan presupuesto de más de 900 millones", "compradores", "compradores"),
+    ("De estos resultados, solo los que tengan balcón", "propiedades", "propiedades"),
+    ("Busco apto en Laureles de 3 alcobas", "compradores", "propiedades"),
 ]
 
 

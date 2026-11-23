@@ -529,7 +529,7 @@ def _candidatos(ped: Dict[str, Any], vector: Optional[List[float]],
                COALESCE(p.ano_construccion, f.ano_construccion) AS ano,
                COALESCE(p.administracion, f.administracion) AS administracion,
                f.estado, COALESCE(f.caracteristicas, '{{}}') AS caracteristicas, f.resumen,
-               {sim} AS similitud
+               p.fecha_creacion, {sim} AS similitud
         FROM propiedades p
         LEFT JOIN propiedades_ficha f ON f.propiedad_id = p.id
         LEFT JOIN property_embeddings e ON e.propiedad_id = p.id
@@ -626,6 +626,15 @@ def _en_zona(nombre: str, claves: set, municipio: Optional[str], p: Dict[str, An
         return False
     textos = (p.get("barrio"), p.get("zona"), p.get("titulo"), None if ciudad in g.municipios else p.get("ciudad"))
     return _en({_clave(nombre)}, *textos) or _en_estricto(claves, *textos)
+
+
+def _factor_antiguedad(fecha) -> float:
+    """1 si el aviso entró a Fynder hace menos de 4 meses; 0,95 hasta los 8 meses; 0,9 después."""
+    if not fecha:
+        return 1.0
+    import datetime as dt
+    dias = (dt.datetime.now() - fecha.replace(tzinfo=None)).days
+    return 1.0 if dias < 120 else 0.95 if dias < 240 else 0.9
 
 
 def _puntuar(p: Dict[str, Any], ped: Dict[str, Any], ub: Dict[str, Any]) -> Optional[Dict[str, Any]]:
@@ -767,6 +776,9 @@ def _puntuar(p: Dict[str, Any], ped: Dict[str, Any], ub: Dict[str, Any]) -> Opti
     if s_pr < 0.3:
         score *= 0.6
     score *= factor_oblig
+    # Con meses publicado, más riesgo de que ya se haya vendido aunque el portal lo siga mostrando
+    # (22-nov-2026: 3 de 13 contactos de avisos con más de 5 meses estaban vendidos). Desempata, no excluye.
+    score *= _factor_antiguedad(p.get("fecha_creacion"))
     return {"id": p["id"], "score": round(score * 100, 1), "cumple": cumple[:6], "no_cumple": no_cumple[:4],
             "requisitos": requisitos, "_p": p}
 

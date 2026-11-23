@@ -193,12 +193,24 @@ def _saldos(cur, user_id: int) -> Dict[str, Any]:
     }
 
 
-def _reembolsos_este_mes(cur, user_id: int) -> int:
+def limite_reembolsos_vendido_mes() -> int:
+    """«Ya se vendió» en un inmueble tiene su propio tope: no es culpa del contacto y el aviso
+    se baja para todos, así que no le quita al agente las devoluciones de los demás motivos."""
+    return _limite("FYNDER_REEMBOLSOS_VENDIDO_MES", 10)
+
+
+def _es_vendido(tipo: Optional[str], motivo: Optional[str]) -> bool:
+    return tipo == "propiedad" and motivo == "ya_no_disponible"
+
+
+def _reembolsos_este_mes(cur, user_id: int, vendido: bool = False) -> int:
+    """Devoluciones del mes: las de «ya se vendió» (vendido=True) o las de los demás motivos."""
     return scalar(cur, f"""
-        SELECT COUNT(*) FROM reportes_contacto
-        WHERE user_id = %s AND reembolsado
-          AND created_at >= date_trunc('month', NOW() AT TIME ZONE '{TZ}') AT TIME ZONE '{TZ}'
-    """, (user_id,)) or 0
+        SELECT COUNT(*) FROM reportes_contacto r JOIN desbloqueos d ON d.id = r.desbloqueo_id
+        WHERE r.user_id = %s AND r.reembolsado
+          AND (d.tipo = 'propiedad' AND r.motivo = 'ya_no_disponible') = %s
+          AND r.created_at >= date_trunc('month', NOW() AT TIME ZONE '{TZ}') AT TIME ZONE '{TZ}'
+    """, (user_id, vendido)) or 0
 
 
 def lanzamiento_activo() -> bool:
@@ -487,6 +499,12 @@ def _evaluar(cur, usuario: Dict[str, Any], tipo: str, ref) -> Dict[str, Any]:
 # Preview y desbloqueo
 # =========================================================================
 
+# Un aviso con más de 4 meses en Fynder puede estar vendido aunque el portal lo muestre: los agentes
+# no siempre lo bajan de Wasi. Medido el 22-nov-2026: 3 de 13 contactos abiertos en avisos de más de
+# 5 meses ya estaban vendidos; 0 de 17 en los más recientes.
+DIAS_AVISO_VIEJO = 120
+
+
 def _senales(cur, user_id: int, tipo: str, r: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     """Señales de confianza para la vista previa, sin datos de contacto:
     - dias: hace cuánto se pidió (pedido) o hace cuánto Fynder verificó que sigue publicado (inmueble);
@@ -499,13 +517,19 @@ def _senales(cur, user_id: int, tipo: str, r: Dict[str, Any]) -> Optional[Dict[s
                                    WHERE tipo = %s AND ref_id = %s AND user_id <> %s AND estado <> 'reembolsado'""",
                            (tipo, ref_id, user_id)) or 0)
         dias = None
+        dias_en_fynder = None
         if tipo == "pedido" and r.get("fecha_captura"):
             dias = max(0, (_ahora().replace(tzinfo=None) - r["fecha_captura"].replace(tzinfo=None)).days)
         elif tipo == "propiedad":
-            v = scalar(cur, "SELECT fecha_ultima_validacion FROM propiedades WHERE id = %s", (ref_id,))
-            if v:
-                dias = max(0, (_ahora().replace(tzinfo=None) - v.replace(tzinfo=None)).days)
-        return {"tipo": tipo, "dias": dias, "otros_agentes": otros}
+            f = fetch_one(cur, "SELECT fecha_ultima_validacion, fecha_creacion FROM propiedades WHERE id = %s",
+                          (ref_id,)) or {}
+            ahora = _ahora().replace(tzinfo=None)
+            if f.get("fecha_ultima_validacion"):
+                dias = max(0, (ahora - f["fecha_ultima_validacion"].replace(tzinfo=None)).days)
+            if f.get("fecha_creacion"):
+                dias_en_fynder = max(0, (ahora - f["fecha_creacion"].replace(tzinfo=None)).days)
+        return {"tipo": tipo, "dias": dias, "otros_agentes": otros, "dias_en_fynder": dias_en_fynder,
+                "aviso_viejo": bool(dias_en_fynder is not None and dias_en_fynder >= DIAS_AVISO_VIEJO)}
     except Exception as e:  # noqa: BLE001 — una señal nunca bloquea la vista previa
         print(f"[DESBLOQUEO] señales: {e}")
         return None
@@ -529,6 +553,9 @@ def preview_desbloqueo(user_id: int, tipo: str, ref) -> Dict[str, Any]:
     return {
         # Antes de gastar la llave (15-nov-2026): qué tan fresco es y cuántos colegas ya lo abrieron.
         "senales": senales,
+        "advertencia": (f"Este aviso lleva unos {senales['dias_en_fynder'] // 30} meses publicado: aunque el portal "
+                        "lo siga mostrando, puede estar vendido. Si ya se vendió, repórtalo y te devolvemos la llave.")
+                       if senales and senales.get("aviso_viejo") else None,
         "ok": True,
         "preview": True,
         "tipo": tipo,
@@ -829,7 +856,9 @@ def reportar_invalido(user_id: int, desbloqueo_id: int, motivo: str,
             return _error("fuera_de_plazo",
                           f"Los contactos se pueden reportar hasta {DIAS_PARA_REPORTAR} días después de desbloquearlos.")
 
-        reembolsar = _reembolsos_este_mes(cur, user_id) < limite_reembolsos_mes()
+        vendido = _es_vendido(d["tipo"], motivo)
+        tope = limite_reembolsos_vendido_mes() if vendido else limite_reembolsos_mes()
+        reembolsar = _reembolsos_este_mes(cur, user_id, vendido) < tope
         cur.execute("""
             INSERT INTO reportes_contacto (desbloqueo_id, user_id, motivo, detalle, reembolsado,
                                            resuelto_at, resolucion)
