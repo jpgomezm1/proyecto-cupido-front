@@ -154,8 +154,12 @@ def _scrape(url: str) -> Tuple[Optional[Dict[str, Any]], str]:
         if datos and _norm(datos.get("tipo_propiedad")) == "departamento":
             datos["tipo_propiedad"] = "Apartamento"
         return datos, "tu360"
+    from src.scrapers import portales
+    otro = portales.portal_de(url)
+    if otro:                                    # CRM Red, MLS/Xposure
+        return portales.extraer(otro, portales.limpiar_url(otro, url)), otro
     from src.scrapers.wasi import WasiScraper  # Wasi también vive en dominios propios de las agencias
-    return WasiScraper().extract_property_data(url), "wasi"
+    return WasiScraper().extract_property_data(portales.wasi_canonico(url) or url), "wasi"
 
 
 def resolver_inmueble(cur, entrada: str, previa: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
@@ -184,7 +188,8 @@ def resolver_inmueble(cur, entrada: str, previa: Optional[Dict[str, Any]] = None
             datos, origen = None, "wasi"
         if not datos or not (datos.get("precio") or datos.get("zona") or datos.get("ciudad")):
             return {"error_type": "link_no_soportado",
-                    "mensaje_error": "No pude leer ese link. Por ahora leo links de Wasi, Lobbie y Tu360; "
+                    "mensaje_error": "No pude leer ese link. Por ahora leo links de Wasi, Lobbie, Tu360, "
+                                     "CRM Red y la MLS de la Lonja; "
                                      "también puedes describirme el inmueble."}
         ficha = _ficha_desde_propiedad({**datos, "url": enlace}, origen)
         ficha["url_origen"] = enlace

@@ -21,7 +21,8 @@ def process_capture_job(job_data: dict):
 
     Args:
         job_data: {
-            'tipo': 'captacion_wasi' | 'captacion_tu360' | 'captacion_lobbie',
+            'tipo': 'captacion_wasi' | 'captacion_tu360' | 'captacion_lobbie' | 'captacion_portal',
+            'portal': 'crmred' | 'xposure'   (solo captacion_portal),
             'url': str,
             'agente_telefono': str,
             'mensaje_completo': str,
@@ -40,6 +41,8 @@ def process_capture_job(job_data: dict):
     grupo_id = job_data.get('grupo_id', '')
     nombre = job_data.get('nombre_agente')
     source = tipo.replace('captacion_', '') if tipo else 'unknown'
+    if source == 'portal':
+        source = job_data.get('portal') or 'portal'   # crmred | xposure
 
     # === FASE 1: Logging estructurado ===
     print(f"[WORKER] START job_id={job_id} tipo={source} agente={agente[:15] if agente else 'N/A'} grupo={grupo_id[:25] if grupo_id else 'N/A'}")
@@ -80,6 +83,15 @@ def process_capture_job(job_data: dict):
         elif tipo == 'captacion_tu360':
             result = manager.procesar_captacion_tu360(
                 url_tu360=url,
+                agente_telefono=agente,
+                mensaje_completo=mensaje,
+                grupo_id=grupo_id,
+                nombre_agente=nombre
+            )
+        elif tipo == 'captacion_portal':
+            result = manager.procesar_captacion_portal(
+                portal=job_data.get('portal', ''),
+                url=url,
                 agente_telefono=agente,
                 mensaje_completo=mensaje,
                 grupo_id=grupo_id,

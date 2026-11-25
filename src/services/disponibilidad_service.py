@@ -117,6 +117,10 @@ def portal_de(url: Optional[str]) -> str:
         return "lobbie"
     if "pulppo" in host:
         return "pulppo"
+    if host == "ficha.crmred.co":
+        return "crmred"
+    if host.endswith("redinmobiliariamls.com") or host.endswith("xposureapp.com"):
+        return "xposure"
     if any(host.endswith(h) for h in _HOSTS_PROPIOS):
         return "propio"
     return "generico"
@@ -173,6 +177,30 @@ def _pulppo(status: int, final_url: str, html: str) -> Tuple[str, str]:
     return INCIERTO, f"pulppo: estado '{ultimo or 'sin estado'}'"
 
 
+def _crmred(status: int, final_url: str, html: str) -> Tuple[str, str]:
+    """CRM Red trae la ficha en window.__FICHA__; una ficha retirada responde 404 con __FICHA__ = null."""
+    from src.scrapers.portales import ficha_crmred
+    if "window.__FICHA__" not in html:
+        return INCIERTO, "crmred: página irreconocible"
+    ficha = ficha_crmred(html)
+    if not ficha or not (ficha.get("inmueble") or {}).get("codigo"):
+        return MUERTO, "crmred: inmueble no disponible"
+    return VIVO, "crmred: ficha publicada"
+
+
+def _xposure(status: int, final_url: str, html: str) -> Tuple[str, str]:
+    """Xposure (MLS de la Lonja): una ficha retirada responde 404; sin el ?u= pide iniciar sesión."""
+    if "/portal/login" in final_url.lower() or "url=/portal/Login" in html:
+        return INCIERTO, "xposure: pide iniciar sesión"
+    from src.scrapers.portales import tabla_xposure
+    if "Precio" in tabla_xposure(html):
+        return VIVO, "xposure: ficha publicada"
+    patron = _no_encontrado(html)
+    if patron:
+        return MUERTO, f"xposure: {patron}"
+    return INCIERTO, "xposure: página irreconocible"
+
+
 def _generico(status: int, final_url: str, html: str) -> Tuple[str, str]:
     patron = _no_encontrado(html)
     if patron:
@@ -180,7 +208,8 @@ def _generico(status: int, final_url: str, html: str) -> Tuple[str, str]:
     return VIVO, "ok"
 
 
-_DETECTORES = {"wasi": _wasi, "lobbie": _lobbie, "pulppo": _pulppo, "generico": _generico}
+_DETECTORES = {"wasi": _wasi, "lobbie": _lobbie, "pulppo": _pulppo, "crmred": _crmred, "xposure": _xposure,
+               "generico": _generico}
 
 
 # ── Precio publicado hoy en el portal ──────────────────────────────────────
@@ -209,6 +238,16 @@ def leer_precio(portal: str, html: str) -> Optional[int]:
             if (listing.get("price") or {}).get("currency", "COP") != "COP":
                 return None
             return int(precio) if precio else None
+        if portal == "crmred":
+            from src.scrapers.portales import ficha_crmred
+            inm = (ficha_crmred(html) or {}).get("inmueble") or {}
+            neg = ((inm.get("tipo_negocio") or {}).get("nombre") or "").lower()
+            precios = inm.get("precios") or {}
+            valor = precios.get("alquiler") if "arriendo" in neg or "alquiler" in neg else precios.get("venta")
+            return int(valor) if valor else None
+        if portal == "xposure":
+            from src.scrapers.portales import tabla_xposure
+            return _entero(tabla_xposure(html).get("Precio"))
     except (ValueError, AttributeError, TypeError):
         return None
     return None
@@ -578,6 +617,8 @@ def salud(dias_sla: int = 8) -> Dict[str, Any]:
                      WHEN url ~* 'wasi\\.co' THEN 'wasi'
                      WHEN url ~* 'lobbieapp\\.com' THEN 'lobbie'
                      WHEN url ~* 'pulppo' THEN 'pulppo'
+                     WHEN url ~* 'crmred\\.co' THEN 'crmred'
+                     WHEN url ~* '(redinmobiliariamls|xposureapp)\\.com' THEN 'xposure'
                      WHEN url ~* '(fyndercol\\.netlify\\.app|getfynder\\.com)' THEN 'propio'
                      ELSE 'generico' END AS portal,
                    COUNT(*) AS activas,

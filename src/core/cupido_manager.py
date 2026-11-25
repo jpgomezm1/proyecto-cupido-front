@@ -70,7 +70,8 @@ class CupidoManager:
 
         Returns:
             dict: {
-                'tipo': str,  # 'solicitud_mercado', 'captacion_wasi', 'captacion_tu360', 'captacion_lobbie', 'chat_normal', 'comando'
+                'tipo': str,  # 'solicitud_mercado', 'captacion_wasi', 'captacion_tu360', 'captacion_lobbie',
+                              # 'captacion_portal' (CRM Red, Xposure), 'chat_normal', 'comando'
                 'confianza': float,  # 0.0 - 1.0
                 'data': dict  # Datos adicionales según el tipo
             }
@@ -109,6 +110,24 @@ class CupidoManager:
                 'confianza': 1.0,
                 'data': {
                     'url': lobbie_link,
+                    'mensaje_completo': mensaje
+                }
+            }
+
+        # 2.6. Otros portales con lector propio (CRM Red, MLS/Xposure): src/scrapers/portales.py
+        try:
+            from src.scrapers.portales import link_soportado
+            otro = link_soportado(mensaje)
+        except Exception as e:  # noqa: BLE001 — nunca tumbar la detección
+            print(f"⚠️ [PORTALES] detección: {e}")
+            otro = None
+        if otro and otro['portal'] != 'wasi':
+            return {
+                'tipo': 'captacion_portal',
+                'confianza': 1.0,
+                'data': {
+                    'url': otro['url'],
+                    'portal': otro['portal'],
                     'mensaje_completo': mensaje
                 }
             }
@@ -155,6 +174,17 @@ class CupidoManager:
                 if not url.startswith('http'):
                     url = 'https://' + url
                 return url
+
+        # Páginas de inmobiliarias montadas sobre Wasi con dominio propio (habitarpropiedadraiz.com,
+        # *.inmo.co…): misma ficha y mismo id de Wasi; se leen por info.wasi.co (25-nov-2026).
+        try:
+            from src.scrapers.portales import link_soportado
+            otro = link_soportado(mensaje)
+            if otro and otro['portal'] == 'wasi':
+                print(f"   [WASI] Dominio propio {otro['original'][:60]} → {otro['url']}")
+                return otro['url']
+        except Exception as e:  # noqa: BLE001
+            print(f"⚠️ [PORTALES] Wasi con dominio propio: {e}")
 
         return None
 
@@ -475,6 +505,74 @@ class CupidoManager:
                 'success': False,
                 'error': str(e)
             }
+
+    def procesar_captacion_portal(self, portal: str, url: str, agente_telefono: str,
+                                  mensaje_completo: str, grupo_id: str = None,
+                                  nombre_agente: str = None) -> Dict:
+        """Capta un inmueble de un portal con lector en src/scrapers/portales.py (CRM Red, Xposure).
+        Mismo camino que Wasi: el captador es quien lo compartió, salvo que la ficha sea de otro
+        asesor (dueno_aviso); se guarda con upsert por código y se procesa en background."""
+        start_time = time.time()
+        print(f"[CAPTACION] START tipo={portal} url={url[:60]} agente={agente_telefono[:15] if agente_telefono else 'N/A'}")
+        sentry_sdk.set_context("captacion", {"tipo": portal, "url": url, "agente": agente_telefono, "grupo_id": grupo_id})
+        try:
+            from src.scrapers.portales import extraer
+            propiedad_data = extraer(portal, url)
+            if not propiedad_data:
+                return {'success': False, 'error': f'No se pudo leer la ficha de {portal}'}
+
+            propiedad_data['agente_captador_telefono'] = agente_telefono
+            propiedad_data['mensaje_original_grupo'] = mensaje_completo
+            propiedad_data['origen'] = f"{propiedad_data.get('fuente') or portal}_Captado"
+            propiedad_data['grupo_origen'] = grupo_id or self.grupo_cupido_id
+            propiedad_data['contacto_responsable'] = agente_telefono
+            try:
+                from src.services import dueno_aviso
+                from src.services.db import get_db as _get_db_srv
+                with _get_db_srv() as _db:
+                    nombres = dueno_aviso.nombres_de(_db.cursor, agente_telefono) + [nombre_agente]
+                dueno = dueno_aviso.dueno_por_portal(agente_telefono, propiedad_data.get('telefono'),
+                                                     propiedad_data.get('asesor'), propiedad_data.get('inmobiliaria'),
+                                                     nombres)
+                if dueno:
+                    propiedad_data['agente_captador_telefono'] = dueno
+            except Exception as e:  # noqa: BLE001 — nunca tumbar la captura
+                print(f"   [WARN] dueno_aviso: {e}")
+            self._numeros_activos(propiedad_data)
+
+            db = self._get_db()
+            try:
+                agente = db.get_or_create_agente(agente_telefono, nombre_agente)
+                if agente:
+                    propiedad_data['agente_captador_id'] = agente['id']
+                propiedad_id = db.insert_property(propiedad_data)
+                if not propiedad_id:
+                    print(f"[CAPTACION] ERROR tipo={portal} error=db_save_failed url={url[:60]}")
+                    return {'success': False, 'error': 'No se pudo guardar en la base de datos'}
+                if agente:
+                    db.cursor.execute(
+                        "UPDATE agentes SET total_propiedades_captadas = total_propiedades_captadas + 1 WHERE id = %s",
+                        (agente['id'],))
+                    db.conn.commit()
+                try:
+                    from src.core.property_processor import process_new_property
+                    process_new_property(propiedad_id, propiedad_data)
+                except Exception as ve:  # noqa: BLE001
+                    print(f"⚠️  Procesamiento vectorial no disponible: {ve}")
+                db.log_evento(
+                    tipo_evento='Propiedad_Captada', agente_telefono=agente_telefono, propiedad_id=propiedad_id,
+                    datos_evento={'url': url, 'portal': portal, 'codigo': propiedad_data.get('codigo_propiedad'),
+                                  'titulo': propiedad_data.get('titulo')},
+                    mensaje_whatsapp=mensaje_completo, grupo_origen=grupo_id, resultado='Exitoso')
+                print(f"[CAPTACION] SUCCESS tipo={portal} propiedad_id={propiedad_id} "
+                      f"codigo={propiedad_data.get('codigo_propiedad')} tiempo={(time.time() - start_time) * 1000:.0f}ms")
+                return {'success': True, 'propiedad_id': propiedad_id,
+                        'codigo': propiedad_data.get('codigo_propiedad'), 'titulo': propiedad_data.get('titulo')}
+            finally:
+                db.disconnect()
+        except Exception as e:  # noqa: BLE001
+            print(f"[CAPTACION] ERROR tipo={portal} error={str(e)[:80]}")
+            return {'success': False, 'error': str(e)}
 
     def procesar_captacion_tu360(self, url_tu360: str, agente_telefono: str,
                                   mensaje_completo: str, grupo_id: str = None,

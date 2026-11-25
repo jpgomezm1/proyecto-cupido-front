@@ -109,7 +109,8 @@ def revisar_whatsapp(ahora: Optional[datetime] = None) -> Dict[str, Any]:
 # `embudo()` lo resume; `scripts/embudo_captura.py` lo imprime por semana.
 TIPO_LINK = "Link_Grupo"
 _URL = re.compile(r"https?://[^\s]+|(?:wasi\.co|lobbieapp\.com|tu360inmobiliario-pulppo\.com)/[^\s]*", re.I)
-_PORTALES = ("wasi.co", "lobbieapp.com", "tu360inmobiliario-pulppo.com")
+_PORTALES = ("wasi.co", "lobbieapp.com", "tu360inmobiliario-pulppo.com", "inmo.co", "crmred.co",
+             "redinmobiliariamls.com", "xposureapp.com")
 _MEDIA = ("ultramsg", "whatsapp.net", "whatsapp.com", "wa.me")
 
 
@@ -130,6 +131,16 @@ def dominios(texto: Optional[str]) -> list:
         d = _dominio(u)
         if d and not any(m in d for m in _MEDIA) and d not in out:
             out.append(d)
+    return out
+
+
+def urls(texto: Optional[str]) -> list:
+    """Links del texto (sin los de WhatsApp/UltraMSG), sin repetir y cortos."""
+    out = []
+    for u in _URL.findall(texto or ""):
+        d = _dominio(u)
+        if d and not any(m in d for m in _MEDIA) and u[:300] not in out:
+            out.append(u[:300])
     return out
 
 

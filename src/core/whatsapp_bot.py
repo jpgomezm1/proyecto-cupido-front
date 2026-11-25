@@ -1064,7 +1064,8 @@ Mensaje:
             # =====================================================================
             # REDIS QUEUE: Si esta habilitado, encolar para procesamiento async
             # =====================================================================
-            if USE_REDIS_QUEUE and deteccion['tipo'] in ['captacion_wasi', 'captacion_tu360', 'captacion_lobbie']:
+            if USE_REDIS_QUEUE and deteccion['tipo'] in ['captacion_wasi', 'captacion_tu360', 'captacion_lobbie',
+                                                         'captacion_portal']:
                 from src.jobs.capture_jobs import process_capture_job
 
                 # === FASE 4: Sentry tags para captacion ===
@@ -1078,6 +1079,7 @@ Mensaje:
                     {
                         'tipo': deteccion['tipo'],
                         'url': deteccion['data']['url'],
+                        'portal': deteccion['data'].get('portal'),
                         'agente_telefono': sender,
                         'mensaje_completo': message_body,
                         'grupo_id': grupo_id,
@@ -1177,6 +1179,23 @@ Mensaje:
                     print(f"   ❌ Error: {result.get('error', 'Desconocido')}")
                     return {'status': 'captacion_error', 'error': result.get('error'), 'fuente': 'Lobbie'}
 
+            # CASO 3.5: Otros portales con lector propio (CRM Red, Xposure)
+            elif deteccion['tipo'] == 'captacion_portal':
+                url = deteccion['data']['url']
+                portal = deteccion['data']['portal']
+                result = self.cupido.procesar_captacion_portal(
+                    portal=portal, url=url, agente_telefono=sender, mensaje_completo=message_body,
+                    grupo_id=grupo_id, nombre_agente=nombre_agente)
+                try:
+                    from src.services import captura_salud
+                    captura_salud.registrar_captura(result, portal, url, grupo_id, sender)
+                except Exception as e:  # noqa: BLE001
+                    print(f"⚠️ [CAPTURA] registro: {e}")
+                if result['success']:
+                    self._update_grupo_stats(grupo_id)
+                    return {'status': 'captacion_exitosa', 'propiedad_id': result['propiedad_id'], 'fuente': portal}
+                return {'status': 'captacion_error', 'error': result.get('error'), 'fuente': portal}
+
             # CASO 4: Tiene URL pero no es de ninguna fuente conocida
             else:
                 print(f"   ⏭️  URL no reconocida (no es Wasi/Tu360/Lobbie)")
@@ -1184,7 +1203,9 @@ Mensaje:
                     from src.services import captura_salud
                     doms = captura_salud.dominios(message_body)
                     if doms:
-                        captura_salud.registrar_link('no_soportado', grupo_id, sender, None, {'dominios': doms})
+                        # Con los links (hasta 3) se puede construir el lector de un portal nuevo.
+                        captura_salud.registrar_link('no_soportado', grupo_id, sender, None,
+                                                     {'dominios': doms, 'urls': captura_salud.urls(message_body)[:3]})
                 except Exception as e:  # noqa: BLE001
                     print(f"⚠️ [CAPTURA] registro no_soportado: {e}")
                 return {'status': 'ignored', 'reason': 'unknown_url_source'}
