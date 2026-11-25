@@ -64,8 +64,11 @@ from src.core.listing_anonymizer import (
 )
 
 
-def fetch_pending(db, limit, force):
+def fetch_pending(db, limit, force, ids=None):
     cond = "" if force else "AND anonimizado_at IS NULL"
+    if ids:   # «81673-81706»: solo ese rango (p. ej. una carga manual)
+        a, _, b = ids.partition("-")
+        cond += f" AND id BETWEEN {int(a)} AND {int(b or a)}"
     query = f"""
         SELECT id, codigo_propiedad, fuente, tipo_propiedad, tipo_negocio,
                ciudad, zona, area_construida, habitaciones, banos, parqueaderos,
@@ -116,6 +119,7 @@ def main():
     parser.add_argument('--apply', action='store_true', help='Escribe los cambios en la BD')
     parser.add_argument('--dry-run', action='store_true', help='Solo muestra (default)')
     parser.add_argument('--limit', type=int, default=None, help='Procesar solo N propiedades')
+    parser.add_argument('--ids', default=None, help='Solo un rango de ids, p. ej. 81673-81706')
     parser.add_argument('--force', action='store_true', help='Reprocesar incluso las ya anonimizadas')
     parser.add_argument('--model', default=DEFAULT_MODEL, help=f'Modelo Claude (default {DEFAULT_MODEL})')
     parser.add_argument('--workers', type=int, default=6, help='Llamadas IA concurrentes (default 6)')
@@ -146,7 +150,7 @@ def main():
             return prop, None, None, e
 
     with DatabaseManager() as db:
-        props = fetch_pending(db, args.limit, args.force)
+        props = fetch_pending(db, args.limit, args.force, args.ids)
         total = len(props)
         print(f"\nPropiedades a procesar: {total} | workers={args.workers}\n")
 
