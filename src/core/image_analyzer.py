@@ -13,6 +13,8 @@ from typing import List, Dict, Any, Optional
 from anthropic import Anthropic
 from dotenv import load_dotenv
 
+from src.core.modelos import ajustes
+
 load_dotenv()
 
 
@@ -28,7 +30,9 @@ class ImageAnalyzer:
         # key (mismo incidente documentado en search_agent.py). Se usa el alias
         # vigente sin sufijo de fecha; todos los Sonnet/Haiku/Opus 4.x tienen
         # visión, así que sirve para analisis de imagenes.
-        self.model = "claude-sonnet-4-6"  # Modelo con visión (alias vigente)
+        # Haiku 5.5 describe las fotos igual de bien que Sonnet 4.6 por ~4 % del costo (prueba con 15 fotos
+        # reales, 27-nov-2026). FYNDER_MODELO_FOTOS lo cambia sin desplegar (claude-sonnet-4-6 para volver).
+        self.model = os.getenv("FYNDER_MODELO_FOTOS", "claude-haiku-5-5")
         self.max_tokens = 1500
 
     def analyze_image(self, image_url: str, property_context: Optional[Dict] = None) -> Dict[str, Any]:
@@ -78,7 +82,8 @@ class ImageAnalyzer:
                         ]
                     }
                 ],
-                system=system_prompt
+                system=system_prompt,
+                **ajustes(self.model),
             )
 
             # Track AI usage
