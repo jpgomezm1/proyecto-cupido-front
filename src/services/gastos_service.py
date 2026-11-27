@@ -379,8 +379,8 @@ def cargar_historial_anthropic(filas: List[Dict[str, Any]], llaves: List[str]) -
 # Esos días no llevan además el estimado diario del registro (sería contarlos dos veces).
 FACTOR_REAL = float(os.getenv("FYNDER_GASTOS_FACTOR_REAL", "2.25"))
 CUBIERTO_HASTA = {"anthropic": dt.date(2026, 10, 8)}   # hasta aquí lo cubre el estimado mensual de abajo
-_PERIODOS_ANTHROPIC = [("2026-07", "2026-07-11", "2026-07-31"), ("2026-08", "2026-08-01", "2026-08-31"),
-                       ("2026-09", "2026-09-01", "2026-09-30"), ("2026-10", "2026-10-01", "2026-10-08")]
+# Desde el 27-ago hay consumo real por llave de esa cuenta (scripts/gastos_cuenta_personal_anthropic.py).
+_PERIODOS_ANTHROPIC = [("2026-07", "2026-07-11", "2026-07-31"), ("2026-08", "2026-08-01", "2026-08-26")]
 
 
 def cargar_estimados_faltantes() -> Dict[str, Any]:
