@@ -120,3 +120,27 @@ def test_pedido_con_opciones_y_unidad_puntual():
     assert filas["Zona"]["estado"] == "si" and filas["Zona"]["nota"] == "1 de sus 2 opciones de zona"
     assert filas["Unidad"]["estado"] == "no" and filas["Unidad"]["nota"] == "Es una de sus alternativas"
     assert filas["Precio"]["estado"] == "duda" and "$20 M por encima" in filas["Precio"]["nota"]
+
+
+# Feedback de Luz (3-dic-2026): inmueble en Rionegro y salían pedidos de «solo Urbanity» y sin sector.
+def test_solo_una_unidad_y_no_esta_ahi_descarta():
+    p = pedido(zonas=[], ciudades=[], unidades=[{"tipo": "puntual", "nombre": "Urbanity"}])
+    assert puntuar(ficha(zona="Ojo de Agua", ciudad="Rionegro"), p)[2] is True
+
+
+def test_en_la_unidad_que_pide_cumple_la_zona():
+    p = pedido(zonas=[], ciudades=[], unidades=[{"tipo": "puntual", "nombre": "Urbanity"}])
+    puntaje, razones, desc = puntuar(ficha(texto="Apartamento en Urbanity con balcón"), p)
+    assert not desc and puntaje >= 90
+    assert any(r["criterio"] == "zona" and r["ok"] for r in razones)
+
+
+def test_sin_sector_queda_en_el_minimo():
+    puntaje, razones, desc = puntuar(ficha(), pedido(zonas=[], ciudades=[]))
+    assert not desc and puntaje == 70
+    assert any(r["criterio"] == "zona" and r["ok"] is None for r in razones)
+
+
+def test_region_que_no_incluye_el_municipio_no_cumple():
+    p = pedido(zonas=[], ciudades=[], _v=2, ubicaciones=[{"nivel": "region", "nombre": "Valle de Aburrá"}])
+    assert puntuar(ficha(zona="Ojo de Agua", ciudad="Rionegro"), p)[0] <= 55

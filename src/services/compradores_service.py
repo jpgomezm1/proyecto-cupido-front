@@ -394,8 +394,18 @@ def puntuar(ficha: Dict[str, Any], c: Dict[str, Any]) -> Tuple[int, List[Dict[st
     # cuentan aunque también nombre barrios. Las «ciudades» de la v1 mezclan eso con el municipio de cada
     # barrio (Medellín por Laureles), así que solo valen cuando no hay barrios.
     munis = _municipios_pedidos(c)
+    # Unidades puntuales («solo en Urbanity») también son un lugar (feedback de Luz, 3-dic-2026: para un
+    # inmueble en Rionegro salían 3 pedidos que solo quieren Urbanity, en Medellín).
+    unidades = [u["nombre"] for u in c.get("unidades") or []
+                if isinstance(u, dict) and u.get("tipo") == "puntual" and u.get("nombre")]
+    texto_f = _norm(" ".join(str(ficha.get(k) or "") for k in ("titulo", "texto", "zona")))
+    en_unidad = next((u for u in unidades if _norm(u) and _norm(u) in texto_f), None)
+    sin_lugar = False
     posibles += 30
-    if zonas and any(_misma_zona(z, zona_f) or _misma_zona(z, ciudad_f) for z in zonas):
+    if en_unidad:
+        puntos += 30
+        razon("zona", True, f"En {en_unidad}")
+    elif zonas and any(_misma_zona(z, zona_f) or _misma_zona(z, ciudad_f) for z in zonas):
         puntos += 30
         razon("zona", True, _lista(zonas + munis, "o", 4))
     elif munis and any(_misma_zona(m, ciudad_f) for m in munis):
@@ -405,11 +415,16 @@ def puntuar(ficha: Dict[str, Any], c: Dict[str, Any]) -> Tuple[int, List[Dict[st
         # Solo pidió la ciudad: cumple, aunque menos preciso que un barrio
         puntos += 22
         razon("zona", True, _lista(ciudades, "o", 4))
-    elif zonas or ciudades:
-        # Pidió barrios y ninguno coincide (aunque sea la misma ciudad): no cumple
+    elif zonas or ciudades or munis:
+        # Pidió barrios, municipios o una región y ninguno coincide (aunque sea la misma ciudad): no cumple
         razon("zona", False, _lista((zonas + munis) or ciudades, "o", 4))
+    elif unidades:
+        return 0, [], True            # solo quiere esas unidades y el inmueble no está en ninguna
     else:
+        # No dice dónde: puede servir, pero va después de los que sí piden la zona.
         puntos += 12
+        sin_lugar = True
+        razon("zona", None, "No dice el sector")
 
     # Presupuesto (25)
     precio, pmax, pmin = ficha.get("precio"), c.get("presupuesto_max"), c.get("presupuesto_min")
@@ -518,6 +533,9 @@ def puntuar(ficha: Dict[str, Any], c: Dict[str, Any]) -> Tuple[int, List[Dict[st
     # La zona y el presupuesto mandan: sin zona no pasa de 55
     if any(r["criterio"] == "zona" and r["ok"] is False for r in razones):
         puntaje = min(puntaje, 55)
+    # Sin lugar: entra apenas en el mínimo (70), al final de la lista y nunca como «encaja bien».
+    if sin_lugar:
+        puntaje = min(puntaje, PUNTAJE_MINIMO)
     return max(0, min(100, puntaje)), razones, False
 
 
