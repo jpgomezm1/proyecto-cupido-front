@@ -902,6 +902,11 @@ def _respuesta_desbloqueo(res: Dict[str, Any]) -> Dict[str, Any]:
         res["contacto_desbloqueado"] = ContactoRevelado(
             telefono=c.get("telefono"), nombre=c.get("nombre"), agencia=c.get("agencia"),
             publicacion_original=c.get("publicacion_original"))
+        if c.get("mensaje_whatsapp"):
+            # Constructora aliada: el contacto es el equipo de Fynder, que lo conecta con la constructora.
+            res["nota"] = ("Este inmueble es de una constructora aliada: no gasta llave. Escríbele al equipo de "
+                           "Fynder por WhatsApp con este mensaje y te pone en contacto con quien corresponde.")
+            res["mensaje_sugerido"] = c["mensaje_whatsapp"]
     return res
 
 

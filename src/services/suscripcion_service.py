@@ -419,17 +419,34 @@ def publicacion_original(url: Optional[str]) -> Optional[str]:
 
 
 def _contacto_salida(contacto: Dict[str, Any]) -> Dict[str, Any]:
-    return {"telefono": contacto.get("telefono"), "nombre": contacto.get("nombre"),
-            "agencia": contacto.get("agencia")}
+    out = {"telefono": contacto.get("telefono"), "nombre": contacto.get("nombre"),
+           "agencia": contacto.get("agencia")}
+    if contacto.get("mensaje_whatsapp"):
+        out["mensaje_whatsapp"] = contacto["mensaje_whatsapp"]
+    return out
 
 
-def _de_constructora(cur, propiedad_id: int) -> bool:
+def _de_constructora(cur, propiedad_id: int) -> Optional[str]:
+    """Nombre de la constructora aliada (activa) dueña del inmueble, o None."""
     try:
-        return bool(scalar(cur, """SELECT 1 FROM propiedades p JOIN constructoras c ON c.id = p.constructora_id
-                                   WHERE p.id = %s AND c.activa""", (propiedad_id,)))
+        return scalar(cur, """SELECT c.nombre FROM propiedades p JOIN constructoras c ON c.id = p.constructora_id
+                              WHERE p.id = %s AND c.activa""", (propiedad_id,))
     except Exception:  # noqa: BLE001 — sin la columna, como cualquier inmueble
         cur.connection.rollback()
-        return False
+        return None
+
+
+# Inventario de constructoras aliadas (3-dic-2026): no se abre con llave ni se muestra su línea; el agente le
+# escribe al equipo de Fynder, que lo pone en contacto con quien corresponde.
+CONTACTO_CONSTRUCTORAS = os.getenv("FYNDER_CONTACTO_CONSTRUCTORAS", "+573183351733")
+
+
+def _contacto_constructora(r: Dict[str, Any], constructora: str) -> Dict[str, Any]:
+    ref = " ".join(x for x in (r.get("titulo"), f"(código {r['codigo']})" if r.get("codigo") else None) if x)
+    return {"telefono": CONTACTO_CONSTRUCTORAS, "nombre": "Equipo Fynder",
+            "agencia": f"Te pone en contacto con {constructora}",
+            "mensaje_whatsapp": f"Hola, vi en Fynder este inmueble de {constructora} y quiero la información: "
+                                f"{ref or 'inmueble ' + str(r.get('ref_id'))}"}
 
 
 def _evaluar(cur, usuario: Dict[str, Any], tipo: str, ref) -> Dict[str, Any]:
@@ -442,6 +459,16 @@ def _evaluar(cur, usuario: Dict[str, Any], tipo: str, ref) -> Dict[str, Any]:
         return _error(r["error"], r["mensaje"])
 
     existente = _desbloqueo_existente(cur, usuario["id"], tipo, r["ref_id"])
+
+    # Constructora aliada: gratis y siempre con el contacto del equipo de Fynder, tenga o no línea cargada.
+    constructora = _de_constructora(cur, r["ref_id"]) if tipo == "propiedad" else None
+    if constructora:
+        if r.get("activa") is False:
+            return _error("no_disponible", "Este inmueble ya no está disponible. No se cobra.")
+        r["contacto"] = _contacto_constructora(r, constructora)
+        return {"r": r, "existente": existente, "costo": 0, "motivo_gratis": "constructora",
+                "tel10": contacto_usable(CONTACTO_CONSTRUCTORAS)}
+
     if existente and existente["estado"] == "vigente":
         return {"r": r, "existente": existente, "costo": 0, "motivo_gratis": "ya_desbloqueado"}
 
@@ -475,10 +502,6 @@ def _evaluar(cur, usuario: Dict[str, Any], tipo: str, ref) -> Dict[str, Any]:
 
     if tipo == "propiedad" and r.get("activa") is False:
         return _error("no_disponible", "Este inmueble ya no está disponible. No se cobra.")
-
-    # Inventario de una constructora (piloto Conaltura): su línea de ventas no gasta llave.
-    if tipo == "propiedad" and _de_constructora(cur, r["ref_id"]):
-        return {"r": r, "existente": existente, "costo": 0, "motivo_gratis": "constructora", "tel10": tel10}
 
     if tipo == "pedido":
         if r.get("estado") == "retirado":
