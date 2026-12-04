@@ -49,6 +49,7 @@ HORARIO = {0: (8, 18), 1: (8, 18), 2: (8, 18), 3: (8, 18), 4: (8, 18)}   # sába
 # Meta baja la calidad y frena el número. Por eso: 100, 200 y 300 los tres primeros días con envíos, y después
 # el tope que se ponga en el admin. Nunca más de LIMITE_USO del límite de Meta (deja aire a las otras líneas).
 RAMPA = (100, 200, 300)
+DIA_MINIMO = 20                    # menos envíos que esto en un día (pruebas) no cuenta para la subida
 LIMITE_USO = 0.4
 LIMITES_META = {"TIER_250": 250, "TIER_1K": 1000, "TIER_2K": 2000, "TIER_10K": 10000, "TIER_100K": 100000}
 CALIDAD_MALA = {"YELLOW", "RED"}   # con esto la campaña se apaga sola y avisa por correo
@@ -165,9 +166,13 @@ def turnos_restantes(ahora: datetime) -> int:
 
 def dias_con_envio(cur) -> int:
     """Días anteriores a hoy en que salieron invitaciones de la campaña (para la subida gradual)."""
+    # Un día cuenta si salieron al menos DIA_MINIMO: las pruebas (--probar) también son origen 'campana'.
     return scalar(cur, f"""
-        SELECT COUNT(DISTINCT (ocurrido_at AT TIME ZONE 'America/Bogota')::date) FROM wa_mensajes
-        WHERE origen = 'campana' AND ocurrido_at < {inbox._HOY_BOGOTA}
+        SELECT COUNT(*) FROM (
+            SELECT (ocurrido_at AT TIME ZONE 'America/Bogota')::date FROM wa_mensajes
+            WHERE origen = 'campana' AND ocurrido_at < {inbox._HOY_BOGOTA}
+            GROUP BY 1 HAVING COUNT(*) >= {DIA_MINIMO}
+        ) d
     """) or 0
 
 
@@ -696,3 +701,165 @@ def proxima_tanda(limite: int = 10) -> List[Dict[str, Any]]:
         filas = elegibles(db.cursor, limite)
     return [{"telefono_10": a["telefono_10"], "nombre": a.get("nombre"), "inmobiliaria": a.get("inmobiliaria"),
              "inmuebles_activos": a.get("inmuebles_activos"), "mensaje": vista_previa(a)} for a in filas]
+
+
+# ── prospectos y rendimiento (Admin › WhatsApp › Prospectos) ─────────────────
+
+# En qué va cada prospecto, de lo más avanzado a lo menos. La primera que cumple gana.
+ETAPAS = [
+    ("registrado", "Se registró", "v.registrado_at IS NOT NULL"),
+    ("ya_en_fynder", "Ya estaba en Fynder", "v.estado IN ('fundador', 'pago')"),
+    ("no_quiere", "No quiere", "v.estado IN ('excluido', 'no_interesa')"),
+    ("acepto", "Aceptó", "v.acepto_at IS NOT NULL"),
+    ("respondio", "Respondió", "r.respondio"),
+    ("reintento", "Reintento programado", "v.reintentar_despues > NOW() AND v.invitacion_at IS NULL"),
+    ("reboto", "Rebotó", "u.estado = 'fallido'"),
+    ("leido", "Leído", "u.estado = 'leido'"),
+    ("entregado", "Entregado", "u.estado = 'entregado'"),
+    ("enviado", "Enviado", "v.invitacion_at IS NOT NULL"),
+    ("por_enviar", "Por enviar", "TRUE"),
+]
+
+_BASE_PROSPECTOS = """
+    WITH ult AS (
+        SELECT DISTINCT ON (h.telefono_10) h.telefono_10, h.id AS hilo_id, m.estado, m.error, m.ocurrido_at
+        FROM wa_mensajes m JOIN wa_hilos h ON h.id = m.hilo_id
+        WHERE m.origen = 'campana'
+        ORDER BY h.telefono_10, m.id DESC
+    ), r AS (
+        SELECT h.telefono_10, TRUE AS respondio, MAX(m.ocurrido_at) AS respondio_at
+        FROM wa_mensajes m JOIN wa_hilos h ON h.id = m.hilo_id
+        WHERE m.direccion = 'in' GROUP BY 1
+    ), t AS (
+        SELECT v.*, u.hilo_id, u.estado AS envio_estado, u.error AS envio_error, u.ocurrido_at AS envio_at,
+               r.respondio_at,
+               CASE {casos} END AS etapa
+        FROM ventas_agentes v
+        LEFT JOIN ult u ON u.telefono_10 = v.telefono_10
+        LEFT JOIN r ON r.telefono_10 = v.telefono_10
+    )
+"""
+
+
+def _base_prospectos() -> str:
+    casos = " ".join(f"WHEN {cond} THEN '{k}'" for k, _n, cond in ETAPAS)
+    return _BASE_PROSPECTOS.format(casos=casos)
+
+
+def prospectos(etapa: Optional[str] = None, q: Optional[str] = None, limite: int = 50,
+               offset: int = 0) -> Dict[str, Any]:
+    """Todos los de ventas_agentes con la etapa de la invitación, y el conteo por etapa."""
+    cond, params = ["TRUE"], []
+    if etapa and etapa in {k for k, _n, _c in ETAPAS}:
+        cond.append("etapa = %s"); params.append(etapa)
+    if q and q.strip():
+        cond.append("(nombre ILIKE %s OR inmobiliaria ILIKE %s OR telefono_10 LIKE %s)")
+        params += [f"%{q.strip()}%", f"%{q.strip()}%", f"%{''.join(c for c in q if c.isdigit()) or q.strip()}%"]
+    base = _base_prospectos()
+    with get_db() as db:
+        cur = db.cursor
+        filas = fetch_all(cur, base + f"""
+            SELECT telefono_10, nombre, inmobiliaria, fuente, estado, prioridad, etapa, gancho->>'tipo' AS gancho,
+                   invitacion_at, acepto_at, registrado_at, reintentos, reintentar_despues, hilo_id,
+                   envio_estado, envio_error->>'code' AS error_codigo, envio_error->>'message' AS error_mensaje,
+                   envio_at, respondio_at, user_id
+            FROM t WHERE {' AND '.join(cond)}
+            ORDER BY COALESCE(registrado_at, acepto_at, respondio_at, envio_at, invitacion_at) DESC NULLS LAST,
+                     prioridad DESC, telefono_10
+            LIMIT %s OFFSET %s
+        """, (*params, limite, offset))
+        total = scalar(cur, base + f"SELECT COUNT(*) FROM t WHERE {' AND '.join(cond)}", params) or 0
+        conteo = {r["etapa"]: r["n"] for r in fetch_all(cur, base + "SELECT etapa, COUNT(*) AS n FROM t GROUP BY 1")}
+    for f in filas:
+        for k in ("invitacion_at", "acepto_at", "registrado_at", "reintentar_despues", "envio_at", "respondio_at"):
+            f[k] = inbox._iso(f.get(k))
+    return {"prospectos": filas, "total": total,
+            "etapas": [{"k": k, "nombre": n, "n": conteo.get(k, 0)} for k, n, _c in ETAPAS],
+            "todos": sum(conteo.values())}
+
+
+def _presupuesto_dia(indice: int, tope: int) -> int:
+    return min(RAMPA[indice], tope) if indice < len(RAMPA) else tope
+
+
+def rendimiento(dias: int = 14) -> Dict[str, Any]:
+    """Por día (Bogotá): presupuesto vs. enviados, entregados, leídos, rebotados, respuestas y registros,
+    y el plan de los próximos días hábiles hasta vaciar la fila."""
+    c = campana()
+    tope = int(c.get("tope_diario") or 0)
+    with get_db() as db:
+        cur = db.cursor
+        envios = fetch_all(cur, f"""
+            SELECT (m.ocurrido_at AT TIME ZONE 'America/Bogota')::date AS dia,
+                   COUNT(*) AS enviados,
+                   COUNT(*) FILTER (WHERE m.estado IN ('entregado', 'leido')) AS entregados,
+                   COUNT(*) FILTER (WHERE m.estado = 'leido') AS leidos,
+                   COUNT(*) FILTER (WHERE m.estado = 'fallido') AS rebotados,
+                   COUNT(*) FILTER (WHERE m.estado IN ('pendiente', 'enviado')) AS en_camino
+            FROM wa_mensajes m
+            WHERE m.origen = 'campana' AND m.ocurrido_at > NOW() - make_interval(days => %s)
+            GROUP BY 1 ORDER BY 1
+        """, (dias,))
+        respuestas = {r["dia"]: r["n"] for r in fetch_all(cur, """
+            SELECT (primera AT TIME ZONE 'America/Bogota')::date AS dia, COUNT(*) AS n FROM (
+                SELECT h.telefono_10, MIN(m.ocurrido_at) AS primera
+                FROM wa_mensajes m JOIN wa_hilos h ON h.id = m.hilo_id
+                JOIN ventas_agentes v ON v.telefono_10 = h.telefono_10 AND v.invitacion_at IS NOT NULL
+                WHERE m.direccion = 'in' AND m.ocurrido_at >= v.invitacion_at
+                GROUP BY 1
+            ) x WHERE primera > NOW() - make_interval(days => %s) GROUP BY 1
+        """, (dias,))}
+        aceptaron = {r["dia"]: r["n"] for r in fetch_all(cur, """
+            SELECT (acepto_at AT TIME ZONE 'America/Bogota')::date AS dia, COUNT(*) AS n FROM ventas_agentes
+            WHERE acepto_at > NOW() - make_interval(days => %s) GROUP BY 1
+        """, (dias,))}
+        registros = {r["dia"]: r["n"] for r in fetch_all(cur, """
+            SELECT (registrado_at AT TIME ZONE 'America/Bogota')::date AS dia, COUNT(*) AS n FROM ventas_agentes
+            WHERE registrado_at > NOW() - make_interval(days => %s) GROUP BY 1
+        """, (dias,))}
+        por_enviar = scalar(cur, """
+            SELECT COUNT(*) FROM ventas_agentes WHERE estado = 'pendiente' AND invitacion_at IS NULL
+        """) or 0
+        previos = dias_con_envio(cur)
+    hoy = datetime.now(TZ).date()
+    por_dia: Dict[Any, Dict[str, Any]] = {}
+    indice = 0
+    for e in envios:
+        d = e["dia"]
+        cuenta = e["enviados"] >= DIA_MINIMO or d == hoy
+        presupuesto = c.get("tope_hoy") if d == hoy else (_presupuesto_dia(indice, tope) if cuenta else None)
+        if cuenta and d != hoy:
+            indice += 1
+        por_dia[d] = {**e, "presupuesto": presupuesto, "prueba": not cuenta}
+    dias_salida = []
+    for d in sorted(set(por_dia) | set(respuestas) | set(aceptaron) | set(registros) | {hoy}):
+        x = por_dia.get(d) or {"enviados": 0, "entregados": 0, "leidos": 0, "rebotados": 0, "en_camino": 0,
+                               "presupuesto": c.get("tope_hoy") if d == hoy else None, "prueba": False}
+        dias_salida.append({"dia": d.isoformat(), "hoy": d == hoy, **{k: x[k] for k in (
+            "enviados", "entregados", "leidos", "rebotados", "en_camino", "presupuesto", "prueba")},
+            "respuestas": respuestas.get(d, 0), "aceptaron": aceptaron.get(d, 0), "registros": registros.get(d, 0)})
+    # Plan: lo que queda de hoy y los próximos días hábiles.
+    plan, quedan, i = [], por_enviar, previos
+    hoy_row = next((x for x in dias_salida if x["hoy"]), None)
+    restantes_hoy = max(0, (c.get("tope_hoy") or 0) - (hoy_row["enviados"] if hoy_row else 0)) if c.get("activa") else 0
+    if turnos_restantes(datetime.now(TZ)) > 0 and restantes_hoy and quedan:
+        n = min(restantes_hoy, quedan)
+        plan.append({"dia": hoy.isoformat(), "presupuesto": n, "hoy": True})
+        quedan -= n
+        i += 1
+    elif hoy_row and hoy_row["enviados"] >= DIA_MINIMO:
+        i += 1
+    d = hoy
+    while quedan > 0 and len(plan) < 30 and tope > 0:
+        d = d + timedelta(days=1)
+        if not HORARIO.get(d.weekday()):
+            continue
+        n = min(_presupuesto_dia(i, tope), quedan)
+        plan.append({"dia": d.isoformat(), "presupuesto": n, "hoy": False})
+        quedan -= n
+        i += 1
+    tot = {k: sum(x[k] for x in dias_salida if not x["prueba"]) for k in
+           ("enviados", "entregados", "leidos", "rebotados", "respuestas", "aceptaron", "registros")}
+    return {"dias": dias_salida, "plan": plan, "por_enviar": por_enviar, "totales": tot,
+            "tope_diario": tope, "tope_hoy": c.get("tope_hoy"), "motivo": c.get("motivo"), "activa": c.get("activa"),
+            "termina": plan[-1]["dia"] if plan else None}

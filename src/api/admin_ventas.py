@@ -142,6 +142,8 @@ def sembrar():
 #                                                         registrados, ia, escaladas, excluidos (con conteos)
 #   GET  /api/admin/ventas/whatsapp/hilos/<id>          → mensajes, agente, gancho, eventos, cuenta (y lo marca leído)
 #   POST /api/admin/ventas/whatsapp/hilos/<id>/responder {texto}   (solo dentro de las 24 h)
+#   GET  /api/admin/ventas/whatsapp/prospectos?etapa=&q=&limite=&offset=   prospectos con su etapa
+#   GET  /api/admin/ventas/whatsapp/rendimiento?dias=    presupuesto vs. enviados por día y el plan
 #   GET  /api/admin/ventas/beta                          → campaña, embudo, la próxima tanda y el estado de la línea
 #   POST /api/admin/ventas/beta                          {activa?, tope_diario?}
 
@@ -154,6 +156,28 @@ def wa_hilos():
                                       limite=_int('limite', 150, 300) or 150))
     except Exception as e:  # noqa: BLE001
         return _fallo(e, 'wa_hilos')
+
+
+@admin_ventas_bp.route('/whatsapp/prospectos', methods=['GET'])
+def wa_prospectos():
+    """Todos los prospectos con la etapa de su invitación (Admin › WhatsApp › Prospectos)."""
+    from src.services import beta_whatsapp_service as beta
+    try:
+        return _ok(beta.prospectos(etapa=request.args.get('etapa') or None,
+                                   q=(request.args.get('q') or '').strip()[:60] or None,
+                                   limite=_int('limite', 50, 200) or 50, offset=_int('offset', 0, 100000)))
+    except Exception as e:  # noqa: BLE001
+        return _fallo(e, 'wa_prospectos')
+
+
+@admin_ventas_bp.route('/whatsapp/rendimiento', methods=['GET'])
+def wa_rendimiento():
+    """Por día: presupuesto vs. enviados, entregados, leídos, rebotados, respuestas y registros; y el plan."""
+    from src.services import beta_whatsapp_service as beta
+    try:
+        return _ok(beta.rendimiento(dias=_int('dias', 14, 90) or 14))
+    except Exception as e:  # noqa: BLE001
+        return _fallo(e, 'wa_rendimiento')
 
 
 @admin_ventas_bp.route('/whatsapp/hilos/<int:hid>', methods=['GET'])
