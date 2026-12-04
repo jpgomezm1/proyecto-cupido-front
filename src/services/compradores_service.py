@@ -793,7 +793,7 @@ def buscar_compradores(cur, ficha: Dict[str, Any], user_id: Optional[int] = None
         condiciones.append(cond_neg)
         params.extend(params_neg)
     filas = fetch_all(cur, f"""
-        SELECT p.id, p.texto_pedido, p.presupuesto_estimado, p.fecha_captura, p.criterios,
+        SELECT p.id, p.texto_pedido, p.presupuesto_estimado, p.fecha_captura, p.criterios, p.canal,
                {_SQL_DESBLOQUEABLE} AS desbloqueable
         FROM pedidos p
         WHERE {' AND '.join(condiciones)}
@@ -868,6 +868,9 @@ def _cruzar(cur, ficha: Dict[str, Any], filas: List[Dict[str, Any]], user_id: Op
             "presupuesto_estimado": int(pmax) if pmax else None,
             "presupuesto_legible": format_cop(pmax) if pmax else None,
             "fecha": f["fecha_captura"].isoformat() if f.get("fecha_captura") else None,
+            # grupo = lo publicó un colega en un grupo de WhatsApp (casi siempre no está en Fynder); fynder = lo
+            # creó un agente de Fynder para su cliente.
+            "origen": "fynder" if str(f.get("canal") or "").startswith("fynder") else "grupo",
             "desbloqueable": bool(f.get("desbloqueable")),
             "contacto_desbloqueado": f["id"] in vistos,
         })

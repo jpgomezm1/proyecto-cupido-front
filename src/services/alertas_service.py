@@ -48,7 +48,7 @@ def _salida(a: Dict[str, Any], mini: Dict[str, Any]) -> Dict[str, Any]:
     nombre_c = a.get("cliente_nombre")
     lugar = ", ".join(x for x in (p.get("zona"), p.get("ciudad")) if x)
     if a["tipo"] == "comprador":
-        titulo = f"Un comprador para tu {p.get('titulo') or 'inmueble'}"
+        titulo = f"Un colega busca algo como tu {p.get('titulo') or 'inmueble'}"
         if a.get("bloqueada"):
             detalle = "Hay un comprador que encaja. Con Negocio, Cierre o Findy trabaja por ti ves qué busca y lo contactas."
         else:
@@ -56,6 +56,11 @@ def _salida(a: Dict[str, Any], mini: Dict[str, Any]) -> Dict[str, Any]:
     elif a["tipo"] == "interes_cliente":
         titulo = f"A {nombre_c or 'tu cliente'} le interesa: {p.get('titulo') or 'un inmueble de su lista'}"
         detalle = "Lo marcó en el link de su lista. Ya puedes abrir el contacto con una llave."
+    elif a["tipo"] == "nuevo_inmueble" and not nombre_c and a.get("pedido_id"):
+        # Doble vía (dic-2026): el pedido lo hizo este agente en Fynder y un colega de Fynder tiene algo que le encaja.
+        titulo = f"Para tu pedido: {p.get('titulo') or 'un inmueble'}"
+        detalle = "Es de un agente de Fynder y encaja con lo que pediste." + (
+            f" {lugar}." if lugar else "")
     elif a["tipo"] == "nuevo_inmueble":
         titulo = f"Nuevo para {nombre_c}: {p.get('titulo') or 'un inmueble'}"
         detalle = ("Cumple: " + ", ".join(a["razones"][:4])) if a["razones"] else lugar
@@ -76,6 +81,10 @@ def _salida(a: Dict[str, Any], mini: Dict[str, Any]) -> Dict[str, Any]:
         # Comprador: el pedido (para abrir su contacto con una llave) o borroso si no tiene el beneficio.
         "pedido_id": None if a.get("bloqueada") else a.get("pedido_id"),
         "bloqueada": bool(a.get("bloqueada")),
+        # De dónde salió el pedido y cuándo: «un colega lo publicó hoy en un grupo de agentes».
+        "pedido_fecha": a["pedido_fecha"].isoformat() if a.get("pedido_fecha") else None,
+        "origen": ("fynder" if str(a.get("pedido_canal") or "").startswith("fynder") else "grupo")
+                  if a.get("pedido_id") else None,
     }
 
 
@@ -92,7 +101,8 @@ def listar(user_id: int, no_leidas: bool = False, limite: int = 30,
     from src.services.redact import redact_phones
     with get_db() as db:
         filas = fetch_all(db.cursor, f"""
-            SELECT a.*, c.nombre AS cliente_nombre, pe.texto_pedido AS pedido_texto FROM alertas a
+            SELECT a.*, c.nombre AS cliente_nombre, pe.texto_pedido AS pedido_texto,
+                   pe.fecha_captura AS pedido_fecha, pe.canal AS pedido_canal FROM alertas a
             LEFT JOIN clientes_agente c ON c.id = a.cliente_id
             LEFT JOIN pedidos pe ON pe.id = a.pedido_id
             WHERE {' AND '.join(cond)} ORDER BY a.created_at DESC LIMIT %s
@@ -107,6 +117,18 @@ def listar(user_id: int, no_leidas: bool = False, limite: int = 30,
                 f["razones"] = []
     minis = propiedades_mini([f["propiedad_id"] for f in filas])
     return [_salida(f, minis.get(f["propiedad_id"])) for f in filas if f["propiedad_id"] in minis]
+
+
+def compradores_por_inmueble(user_id: int, dias: int = 30) -> Dict[int, Dict[str, Any]]:
+    """Mis inmuebles: cuántos compradores nuevos encajaron con cada inmueble del agente y cuándo fue el último.
+    Pone los compradores donde el agente trabaja a diario (dic-2026: el correo casi nadie lo abre)."""
+    with get_db() as db:
+        filas = fetch_all(db.cursor, f"""
+            SELECT a.propiedad_id, COUNT(DISTINCT a.pedido_id) AS n, MAX(a.created_at) AS ultimo FROM alertas a
+            WHERE a.user_id = %s AND a.tipo = 'comprador' AND a.created_at > NOW() - INTERVAL '{int(dias)} days'
+            GROUP BY 1
+        """, (user_id,))
+    return {f["propiedad_id"]: {"n": f["n"], "ultimo": f["ultimo"].isoformat()} for f in filas}
 
 
 def resumen(user_id: int) -> Dict[str, Any]:
@@ -219,6 +241,11 @@ def _compradores(cur, pedidos: List[Dict[str, Any]]) -> int:
     if not inventario:
         return 0
     fichas = [(p, comp._ficha_desde_propiedad(p)) for p in inventario]
+    # Quién hizo cada pedido, si usa Fynder: también se le avisa a él (doble vía).
+    agentes_tel = {f["tel"]: f["id"] for f in fetch_all(cur, """
+        SELECT id, RIGHT(REGEXP_REPLACE(telefono, '[^0-9]', '', 'g'), 10) AS tel FROM chat_users
+        WHERE activo AND telefono_verificado AND telefono IS NOT NULL
+    """) if f["tel"]}
     # Topes que cuentan lo ya creado (no solo esta corrida, que corre cada 30 min): en la primera
     # semana salían ~20 compradores por agente al día y nadie abrió ninguno.
     por_inmueble: Dict[int, int] = {f["propiedad_id"]: f["n"] for f in fetch_all(cur, f"""
@@ -233,6 +260,7 @@ def _compradores(cur, pedidos: List[Dict[str, Any]]) -> int:
     for ped in pedidos:
         crit = ped["criterios"] if isinstance(ped["criterios"], dict) else {}
         tel_ped = "".join(ch for ch in (ped.get("agente_telefono") or "") if ch.isdigit())[-10:]
+        autor = ped.get("user_id") or agentes_tel.get(tel_ped)
         # Prefiltro barato antes de puntuar: misma familia de tipo y precio dentro del presupuesto.
         familias = {comp._familia(t) for t in crit.get("tipos") or []} - {None}
         tope = crit.get("presupuesto_max")
@@ -248,14 +276,14 @@ def _compradores(cur, pedidos: List[Dict[str, Any]]) -> int:
                 continue
             textos = [r["texto"] for r in razones if r.get("ok")][:6] if razones and isinstance(razones[0], dict) \
                 else list(razones or [])[:6]
-            candidatas.append((puntaje, p["dueno_id"], p["id"], ped["id"], textos))
+            candidatas.append((puntaje, p["dueno_id"], p["id"], ped["id"], textos, autor))
     return _insertar_compradores(cur, candidatas, por_inmueble, por_agente)
 
 
 def _insertar_compradores(cur, candidatas, por_inmueble: Dict[int, int], por_agente: Dict[int, int]) -> int:
     """Las mejores primero, respetando los topes por inmueble (semana) y por agente (día)."""
     creadas = 0
-    for puntaje, user_id, pid, pedido_id, textos in sorted(candidatas, key=lambda c: c[0], reverse=True):
+    for puntaje, user_id, pid, pedido_id, textos, autor in sorted(candidatas, key=lambda c: c[0], reverse=True):
         if por_inmueble.get(pid, 0) >= MAX_COMPRADORES_POR_INMUEBLE or por_agente.get(user_id, 0) >= MAX_COMPRADORES_POR_DIA:
             continue
         cur.execute("""
@@ -266,6 +294,12 @@ def _insertar_compradores(cur, candidatas, por_inmueble: Dict[int, int], por_age
             creadas += 1
             por_inmueble[pid] = por_inmueble.get(pid, 0) + 1
             por_agente[user_id] = por_agente.get(user_id, 0) + 1
+            if autor and autor != user_id:
+                # Quien hizo el pedido también usa Fynder: le mostramos el inmueble (el contacto, con su llave).
+                cur.execute("""
+                    INSERT INTO alertas (user_id, tipo, propiedad_id, pedido_id, score, razones)
+                    VALUES (%s, 'nuevo_inmueble', %s, %s, %s, %s) ON CONFLICT DO NOTHING
+                """, (autor, pid, pedido_id, puntaje, textos))
     return creadas
 
 

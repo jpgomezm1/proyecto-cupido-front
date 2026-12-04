@@ -565,6 +565,14 @@ def _tel10_verificado(user) -> str:
     return ''.join(ch for ch in (user.get('telefono') or '') if ch.isdigit())[-10:]
 
 
+@chat_auth_bp.route('/compradores-por-inmueble', methods=['GET'])
+@require_chat_auth
+def compradores_por_inmueble():
+    """Mis inmuebles: cuántos compradores nuevos encajaron con cada uno (últimos 30 días)."""
+    from src.services.alertas_service import compradores_por_inmueble as por_inmueble
+    return jsonify({'success': True, 'data': {str(k): v for k, v in por_inmueble(request.chat_user['id']).items()}})
+
+
 @chat_auth_bp.route('/precios-otros-agentes', methods=['GET'])
 @require_chat_auth
 def precios_otros_agentes():
