@@ -83,8 +83,10 @@ def enviar_texto(telefono_10: str, texto: str, referencia: Optional[str] = None)
 
 
 def enviar_plantilla(telefono_10: str, nombre: str, idioma: str, parametros_cuerpo: List[str],
-                     referencia: Optional[str] = None) -> str:
+                     referencia: Optional[str] = None, video_url: Optional[str] = None) -> str:
     componentes = []
+    if video_url:   # encabezado de video: WhatsApp lo descarga del link (https, mp4, máx. 16 MB)
+        componentes.append({"type": "header", "parameters": [{"type": "video", "video": {"link": video_url}}]})
     if parametros_cuerpo:
         componentes.append({"type": "body", "parameters": [{"type": "text", "text": p} for p in parametros_cuerpo]})
     return _enviar(telefono_10, {"type": "template",
@@ -114,6 +116,17 @@ def crear_plantilla(definicion: Dict[str, Any]) -> Dict[str, Any]:
     if not waba:
         raise KapsoError("Falta KAPSO_WABA_ID")
     return _llamar("POST", f"{META}/{waba}/message_templates", json=definicion)
+
+
+def handle_ejemplo(url: str, mime: str = "video/mp4") -> str:
+    """El ejemplo que Meta pide para revisar una plantilla con video en el encabezado
+    (`example.header_handle`): Kapso baja el archivo del link y lo sube con el resumable upload."""
+    r = _llamar("POST", f"{PLATAFORMA}/whatsapp/media", json={"media_ingest": {
+        "phone_number_id": _numero(), "source": url, "delivery": "meta_resumable_asset", "mime_type": mime}})
+    h = ((r.get("data") or {}).get("target") or {}).get("handle")
+    if not h:
+        raise KapsoError("Kapso no devolvió el handle del ejemplo", detalle=r)
+    return h
 
 
 def numeros() -> List[Dict[str, Any]]:

@@ -3,7 +3,9 @@ Operación de las invitaciones a la beta por WhatsApp (Kapso, migración 089).
 
     python scripts/beta_whatsapp.py --numeros                 # números del proyecto de Kapso (elige el de Fynder)
     python scripts/beta_whatsapp.py --plantillas              # plantillas de la WABA y su estado en Meta
-    python scripts/beta_whatsapp.py --crear-plantilla fynder_beta_invitacion   # la somete a Meta
+    python scripts/beta_whatsapp.py --crear-plantilla fynder_invitacion_v2     # la somete a Meta (con el video)
+    python scripts/beta_whatsapp.py --preguntar 3001234567 "¿de dónde sacaste mi número?"
+                                                              # qué contestaría la IA (no envía nada)
     python scripts/beta_whatsapp.py --vista-previa 10         # los 10 siguientes de la fila y su mensaje
     python scripts/beta_whatsapp.py --probar 3001234567       # te manda la plantilla a TU celular (prueba)
     python scripts/beta_whatsapp.py --estado                  # campaña, embudo y hoy
@@ -40,6 +42,7 @@ def main() -> None:
     ap.add_argument("--vista-previa", type=int, metavar="N")
     ap.add_argument("--probar", metavar="CELULAR")
     ap.add_argument("--estado", action="store_true")
+    ap.add_argument("--preguntar", nargs=2, metavar=("CELULAR", "MENSAJE"))
     ap.add_argument("--webhook", metavar="URL")
     a = ap.parse_args()
 
@@ -52,7 +55,13 @@ def main() -> None:
         for p in kapso.plantillas():
             print(f"  {p.get('name'):<32} {p.get('language'):<6} {p.get('category'):<14} {p.get('status')}")
     if a.crear_plantilla:
-        d = beta.definicion_plantilla(a.crear_plantilla)
+        handle = None
+        if a.crear_plantilla != beta.PLANTILLA_V1:
+            os.environ["FYNDER_BETA_PLANTILLA"] = a.crear_plantilla   # para que video_url() lo tome
+            url = beta.video_url()
+            print(f"Subiendo el video de ejemplo desde {url} …")
+            handle = kapso.handle_ejemplo(url)
+        d = beta.definicion_plantilla(a.crear_plantilla, handle)
         print(json.dumps(d, ensure_ascii=False, indent=2))
         print(kapso.crear_plantilla(d))
         print(f"\nSometida a Meta. Cuando quede APPROVED, pon FYNDER_BETA_PLANTILLA={a.crear_plantilla} en Heroku.")
@@ -84,6 +93,15 @@ def main() -> None:
             print(f"Ya existe: {existentes[0].get('id')} (activo={existentes[0].get('active')})")
         else:
             print(kapso.crear_webhook(a.webhook))
+    if a.preguntar:
+        from src.services import beta_asistente_service as asistente
+        from src.services.db import fetch_one, get_db
+        tel = "".join(c for c in a.preguntar[0] if c.isdigit())[-10:]
+        with get_db() as db:
+            agente = fetch_one(db.cursor, "SELECT * FROM ventas_agentes WHERE telefono_10 = %s", (tel,))
+            conv = asistente._conversacion(db.cursor, tel)
+        conv.append({"direccion": "in", "texto": a.preguntar[1], "tipo": "text"})
+        print(json.dumps(asistente.decidir(conv, dict(agente or {"nombre": "Prueba"})), ensure_ascii=False, indent=2))
     if a.estado:
         from src.services import whatsapp_inbox_service as inbox
         print(json.dumps({"campana": beta.campana(), "metricas": inbox.metricas()}, ensure_ascii=False,

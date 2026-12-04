@@ -9,15 +9,18 @@ El worker llama `tanda()` a las :00 y :30. Reglas:
   - A cada agente le sale UNA invitación en la vida (invitacion_at); los que ya tienen cuenta,
     los cerrados y los excluidos no salen.
 
-La plantilla (FYNDER_BETA_PLANTILLA, aprobada por Meta) lleva dos variables: {{1}} el primer nombre
+La plantilla (FYNDER_BETA_PLANTILLA, aprobada por Meta) la firma Hernán Ríos y lleva el video de
+presentación de Fynder en el encabezado (FYNDER_BETA_VIDEO_URL) y dos variables: {{1}} el primer nombre
 y {{2}} el gancho con los datos del propio agente (sin contactos de nadie). Sus dos botones son
-«Quiero mi acceso» y «No, gracias».
+«Sí, quiero entrar» y «No, gracias». La v1 (fynder_beta_invitacion, sin video) sigue reconocida.
 
-Cuando responde (`al_recibir`):
-  - «Quiero mi acceso» / «sí» → le llega solo el link de registro de un toque: su celular queda
+Cuando responde (`al_recibir`), todo por WhatsApp:
+  - «Sí, quiero entrar» / «sí» → le llega solo el link de registro de un toque: su celular queda
     verificado, porque nos escribió desde él. Plan: la prueba normal (NO Fundador).
+  - Cuando crea la cuenta (`registrado`) → bienvenida con el grupo de agentes, el manual y Findy.
   - «No, gracias» / «no» / «stop» → 'excluido', confirmación y no se le vuelve a escribir.
-  - Otra cosa → queda en el inbox sin leer para que una persona conteste.
+  - Otra cosa (preguntas) → la contesta el asistente con IA (beta_asistente_service), que también
+    puede dejarla en el inbox para una persona.
 """
 
 import base64
@@ -42,11 +45,14 @@ TZ = timezone(timedelta(hours=-5), "America/Bogota")   # Colombia no tiene horar
 HORARIO = {0: (8, 18), 1: (8, 18), 2: (8, 18), 3: (8, 18), 4: (8, 18), 5: (8, 12)}
 VIGENCIA_LINK_DIAS = 14
 FALLOS_SEGUIDOS_MAX = 3          # tres envíos rechazados seguidos: para la tanda (algo anda mal)
-FIRMA = os.getenv("FYNDER_BETA_FIRMA", "Juan Pablo")
+FIRMA = os.getenv("FYNDER_BETA_FIRMA", "Hernán Ríos")
 FRONT = os.getenv("FYNDER_FRONTEND_URL", "https://getfynder.com").rstrip("/")
 
-BOTON_SI = "Quiero mi acceso"
+BOTON_SI = "Sí, quiero entrar"
 BOTON_NO = "No, gracias"
+BOTONES_SI_ANTERIORES = ("Quiero mi acceso",)      # la plantilla v1
+PLANTILLA_V1 = "fynder_beta_invitacion"            # sin video en el encabezado
+GRUPO_VIP = os.getenv("FYNDER_GRUPO_VIP", "https://chat.whatsapp.com/FvTZaH4GEs5D2bwMQU4lrp")
 
 
 def _plantilla() -> Optional[str]:
@@ -55,6 +61,13 @@ def _plantilla() -> Optional[str]:
 
 def _idioma() -> str:
     return os.getenv("FYNDER_BETA_PLANTILLA_IDIOMA", "es")
+
+
+def video_url() -> Optional[str]:
+    """El video del encabezado (mp4 público, máx. 16 MB). La plantilla v1 no lleva video."""
+    if _plantilla() == PLANTILLA_V1:
+        return None
+    return os.getenv("FYNDER_BETA_VIDEO_URL") or f"{FRONT}/videos/fynder-presentacion.mp4"
 
 
 # ── la campaña ───────────────────────────────────────────────────────────────
@@ -146,16 +159,22 @@ def vista_previa(a: Dict[str, Any]) -> str:
 
 def texto_plantilla() -> str:
     return (f"Hola {{{{1}}}}, soy {FIRMA}, de Fynder. {{{{2}}}}\n\n"
-            "Estamos abriendo la beta privada de Fynder para agentes inmobiliarios: Findy te busca inmuebles en "
-            "toda la red y te avisa quién está buscando lo que tú tienes. Durante la beta es gratis.\n\n"
-            "¿Te doy acceso? Si prefieres que no te escriba, toca «No, gracias».")
+            "Fynder es una red de agentes inmobiliarios de Medellín: ahí están los inmuebles que publican los "
+            "colegas y lo que buscan sus clientes. Le escribes a Findy lo que necesita tu cliente y te muestra lo "
+            "que hay; o le cuentas qué tienes y te dice quién lo está buscando.\n\n"
+            "En el video te muestro cómo funciona en un minuto. Crear tu cuenta es gratis y te regalamos 2 contactos "
+            "para que lo pruebes. ¿Te la creo?\n\n"
+            "Si prefieres que no te escriba, toca «No, gracias».")
 
 
-def definicion_plantilla(nombre: str) -> Dict[str, Any]:
-    """Lo que se le manda a Meta para crear la plantilla (scripts/beta_whatsapp.py --crear-plantilla)."""
+def definicion_plantilla(nombre: str, handle_video: Optional[str] = None) -> Dict[str, Any]:
+    """Lo que se le manda a Meta para crear la plantilla (scripts/beta_whatsapp.py --crear-plantilla).
+    `handle_video` es el ejemplo del encabezado que sube Kapso (kapso_service.handle_ejemplo)."""
+    encabezado = ([{"type": "HEADER", "format": "VIDEO", "example": {"header_handle": [handle_video]}}]
+                  if handle_video else [])
     return {
         "name": nombre, "language": _idioma(), "category": "MARKETING",
-        "components": [
+        "components": encabezado + [
             {"type": "BODY", "text": texto_plantilla(),
              "example": {"body_text": [["Carlos", "Vi tu apartamento en Laureles de $620 millones: hay 14 "
                                                   "compradores en Fynder buscando algo así."]]}},
@@ -243,9 +262,15 @@ def registrado(user_id: int, tel: str) -> None:
                    ultimo_contacto_at = NOW(), actualizado_at = NOW()
             WHERE telefono_10 = %s
         """, (user_id, tel))
-        if cur.rowcount:
-            ventas._evento(cur, tel, "registrado", "Creó su cuenta con el link de la beta", "whatsapp")
+        nuevo = bool(cur.rowcount)
+        if nuevo:
+            ventas._evento(cur, tel, "registrado", "Creó su cuenta con el link de la invitación", "whatsapp")
         db.conn.commit()
+    if nuevo and kapso.configurado():
+        try:
+            _bienvenida(tel)
+        except Exception as e:  # noqa: BLE001 — la cuenta ya quedó creada; la bienvenida es un plus
+            print(f"[BETA] no salió la bienvenida a …{tel[-4:]}: {e}")
 
 
 # ── la tanda ─────────────────────────────────────────────────────────────────
@@ -334,7 +359,8 @@ def invitar(a: Dict[str, Any]) -> bool:
                                        por="tanda")
         db.conn.commit()
     try:
-        wamid = kapso.enviar_plantilla(tel, plantilla, _idioma(), params, referencia=f"fynder:{mid}")
+        wamid = kapso.enviar_plantilla(tel, plantilla, _idioma(), params, referencia=f"fynder:{mid}",
+                                       video_url=video_url())
     except kapso.KapsoError as e:
         with get_db() as db:
             cur = db.cursor
@@ -391,7 +417,7 @@ _NO = re.compile(r"^(no gracias|no me interesa|no me escribas|no mas|no|stop|bas
 def clasificar(tipo: str, texto: str) -> str:
     """'si', 'no' u 'otro'. Los botones mandan su texto exacto."""
     t = _plano(texto)
-    if t == _plano(BOTON_SI):
+    if t == _plano(BOTON_SI) or t in {_plano(b) for b in BOTONES_SI_ANTERIORES}:
         return "si"
     if t == _plano(BOTON_NO):
         return "no"
@@ -404,9 +430,9 @@ def clasificar(tipo: str, texto: str) -> str:
     return "otro"
 
 
-def _responder_solo(tel: str, texto: str) -> None:
+def _responder_solo(tel: str, texto: str, por: str = "fynder") -> bool:
     with get_db() as db:
-        mid = inbox.registrar_saliente(db.cursor, tel, texto, origen="auto", por="fynder")
+        mid = inbox.registrar_saliente(db.cursor, tel, texto, origen="auto", por=por)
         db.conn.commit()
     try:
         wamid = kapso.enviar_texto(tel, texto, referencia=f"fynder:{mid}")
@@ -414,10 +440,11 @@ def _responder_solo(tel: str, texto: str) -> None:
         with get_db() as db:
             inbox.marcar_fallido(db.cursor, mid, {"code": e.codigo, "message": e.mensaje}, ambiguo=e.ambiguo)
             db.conn.commit()
-        return
+        return False
     with get_db() as db:
         inbox.marcar_enviado(db.cursor, mid, wamid)
         db.conn.commit()
+    return True
 
 
 def al_recibir(tel: str, tipo: str, texto: str) -> str:
@@ -435,30 +462,63 @@ def al_recibir(tel: str, tipo: str, texto: str) -> str:
         db.conn.commit()
 
     decision = clasificar(tipo, texto)
-    nombre = ventas._primer_nombre(a.get("nombre"))
     if decision == "no":
         excluir(tel, f"Respondió: {texto[:80]}")
         _responder_solo(tel, "Listo, no te vuelvo a escribir. ¡Muchos éxitos con tus negocios! 🙌")
         return "no"
     if decision == "si":
-        if a.get("registrado_at") or a.get("user_id"):
-            _responder_solo(tel, f"¡Ya tienes tu cuenta! Entra aquí con tu correo y tu clave: {FRONT}/entrar")
-            return "ya_tiene_cuenta"
-        primera = a.get("acepto_at") is None
-        with get_db() as db:
-            cur = db.cursor
-            cur.execute("UPDATE ventas_agentes SET acepto_at = COALESCE(acepto_at, NOW()), actualizado_at = NOW() "
-                        "WHERE telefono_10 = %s", (tel,))
-            if primera:
-                ventas._evento(cur, tel, "acepto_beta", "Tocó «Quiero mi acceso»", "whatsapp")
-            db.conn.commit()
-        _responder_solo(tel, (
-            f"¡Listo{f', {nombre}' if nombre else ''}! 🙌 Aquí está tu acceso a la beta de Fynder. Tu celular ya "
-            "quedó verificado: solo pones tu correo y una clave, y entras.\n\n"
-            f"{link_registro(tel)}\n\n"
-            f"El link es solo tuyo y sirve por {VIGENCIA_LINK_DIAS} días. Cualquier duda, me escribes por aquí."))
-        return "si"
+        return dar_acceso(tel, a)
+    from src.services import beta_asistente_service as asistente
+    asistente.atender_en_segundo_plano(tel)    # la IA contesta o lo deja en el inbox para una persona
     return "otro"
+
+
+def dar_acceso(tel: str, a: Dict[str, Any]) -> str:
+    """El agente dijo que sí: le llega el link de registro de un toque (o el de entrar, si ya tiene cuenta)."""
+    nombre = ventas._primer_nombre(a.get("nombre"))
+    if a.get("registrado_at") or a.get("user_id"):
+        _responder_solo(tel, f"¡Ya tienes tu cuenta! Entra aquí con tu correo y tu clave: {FRONT}/entrar")
+        return "ya_tiene_cuenta"
+    primera = a.get("acepto_at") is None
+    with get_db() as db:
+        cur = db.cursor
+        cur.execute("UPDATE ventas_agentes SET acepto_at = COALESCE(acepto_at, NOW()), actualizado_at = NOW() "
+                    "WHERE telefono_10 = %s", (tel,))
+        if primera:
+            ventas._evento(cur, tel, "acepto_beta", "Pidió entrar a Fynder", "whatsapp")
+        db.conn.commit()
+    _responder_solo(tel, (
+        f"¡Listo{f', {nombre}' if nombre else ''}! 🙌 Con este link creas tu cuenta en Fynder. Tu celular ya "
+        "quedó verificado: solo pones tu correo y una clave, y entras.\n\n"
+        f"{link_registro(tel)}\n\n"
+        f"El link es solo tuyo y sirve por {VIGENCIA_LINK_DIAS} días. Cualquier duda, me escribes por aquí."))
+    return "si"
+
+
+def mensaje_bienvenida(nombre: Optional[str]) -> str:
+    return (f"¡Bienvenido a Fynder{f', {nombre}' if nombre else ''}! 🎉 Ya tienes tu cuenta y 2 llaves para abrir "
+            "tus primeros contactos.\n\n"
+            f"1. Únete al grupo de agentes de Fynder: ahí compartimos datos del mercado y novedades.\n{GRUPO_VIP}\n\n"
+            f"2. Escríbele a Findy lo que busca un cliente tuyo, como se lo dirías a un colega:\n{FRONT}/app/findy\n\n"
+            f"3. El manual, por si quieres verlo todo en 5 minutos:\n{FRONT}/manual\n\n"
+            "¿Usas Claude o ChatGPT? También puedes conectar Fynder ahí: "
+            f"{FRONT}/app/conectar-ia\n\n"
+            "Cualquier duda, me escribes por aquí.")
+
+
+def _bienvenida(tel: str) -> None:
+    """Después de crear la cuenta. Solo si la ventana de 24 h de WhatsApp sigue abierta."""
+    with get_db() as db:
+        cur = db.cursor
+        a = fetch_one(cur, "SELECT nombre FROM ventas_agentes WHERE telefono_10 = %s", (tel,))
+        abierta = scalar(cur, "SELECT 1 FROM wa_hilos WHERE telefono_10 = %s "
+                              "AND ultimo_entrante_at > NOW() - INTERVAL '23 hours 50 minutes'", (tel,))
+    if not abierta:
+        return
+    if _responder_solo(tel, mensaje_bienvenida(ventas._primer_nombre((a or {}).get("nombre"))), por="bienvenida"):
+        with get_db() as db:
+            ventas._evento(db.cursor, tel, "bienvenida", "Grupo de agentes, Findy y manual por WhatsApp", "whatsapp")
+            db.conn.commit()
 
 
 def excluir(tel: str, motivo: str) -> None:
