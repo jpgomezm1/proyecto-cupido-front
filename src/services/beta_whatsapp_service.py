@@ -45,6 +45,11 @@ TZ = timezone(timedelta(hours=-5), "America/Bogota")   # Colombia no tiene horar
 HORARIO = {0: (8, 18), 1: (8, 18), 2: (8, 18), 3: (8, 18), 4: (8, 18), 5: (8, 12)}
 VIGENCIA_LINK_DIAS = 14
 FALLOS_SEGUIDOS_MAX = 3          # tres envíos rechazados seguidos: para la tanda (algo anda mal)
+# Meta frena plantillas de marketing a quien ya recibió muchas (131049) o por calidad (131050 no: ese es
+# «el usuario dejó de aceptar marketing»). El agente vuelve a la fila a los REINTENTO_DIAS días.
+CODIGOS_REINTENTO = {131049}
+REINTENTO_DIAS = 3
+REINTENTOS_MAX = 2
 FIRMA = os.getenv("FYNDER_BETA_FIRMA", "Hernán Ríos")
 FRONT = os.getenv("FYNDER_FRONTEND_URL", "https://getfynder.com").rstrip("/")
 
@@ -279,9 +284,10 @@ def elegibles(cur, limite: int) -> List[Dict[str, Any]]:
     return fetch_all(cur, """
         SELECT v.* FROM ventas_agentes v
         WHERE v.estado = 'pendiente' AND v.invitacion_at IS NULL AND v.user_id IS NULL
-          AND NOT EXISTS (SELECT 1 FROM wa_hilos h WHERE h.telefono_10 = v.telefono_10
-                            AND h.ultimo_saliente_at IS NOT NULL)
-        ORDER BY v.prioridad DESC, v.ultima_actividad DESC NULLS LAST
+          AND (v.reintentar_despues IS NULL OR v.reintentar_despues <= NOW())
+          AND (v.reintentos > 0 OR NOT EXISTS (SELECT 1 FROM wa_hilos h WHERE h.telefono_10 = v.telefono_10
+                                                 AND h.ultimo_saliente_at IS NOT NULL))
+        ORDER BY v.reintentos, v.prioridad DESC, v.ultima_actividad DESC NULLS LAST
         LIMIT %s
     """, (limite,))
 
@@ -396,6 +402,24 @@ def al_fallar(wamid: str, error: Dict[str, Any]) -> None:
             ventas._evento(cur, h["telefono_10"], "invitacion_fallida",
                            f"{error.get('code') or ''} {error.get('title') or error.get('message') or ''}".strip()[:300],
                            "whatsapp")
+            try:
+                codigo = int(error.get("code") or 0)
+            except (TypeError, ValueError):
+                codigo = 0
+            if codigo in CODIGOS_REINTENTO:
+                # Solo si el que falló es la invitación (no una respuesta) y le quedan reintentos.
+                cur.execute("""
+                    UPDATE ventas_agentes SET invitacion_at = NULL, reintentos = reintentos + 1,
+                           reintentar_despues = NOW() + make_interval(days => %s),
+                           estado = CASE WHEN estado IN ('enviado', 'pendiente') THEN 'pendiente' ELSE estado END,
+                           actualizado_at = NOW()
+                    WHERE telefono_10 = %s AND reintentos < %s AND acepto_at IS NULL AND user_id IS NULL
+                      AND EXISTS (SELECT 1 FROM wa_mensajes m WHERE m.wamid = %s AND m.origen = 'campana')
+                """, (REINTENTO_DIAS, h["telefono_10"], REINTENTOS_MAX, wamid))
+                if cur.rowcount:
+                    ventas._evento(cur, h["telefono_10"], "reintento",
+                                   f"Meta frenó la invitación ({codigo}); se reintenta en {REINTENTO_DIAS} días",
+                                   "whatsapp")
         db.conn.commit()
 
 
