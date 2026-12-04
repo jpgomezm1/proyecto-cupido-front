@@ -35,7 +35,7 @@ UMBRAL = 70                 # mismo puntaje que las alertas y los encargos
 MINIMO_GANCHO = 3           # con menos de 3 coincidencias el gancho no impresiona: mensaje general
 DIAS_INMUEBLES_NUEVOS = 14
 DIAS_RECIENTE = 60          # el inmueble o el pedido del agente que usamos de gancho: de los últimos 2 meses
-GANCHO_V = 2                # versión del gancho: con el match concreto (dic-2026)
+GANCHO_V = 3                # versión del gancho: 2 = match concreto; 3 = tipo y habitaciones encajan, sin «en Antioquia»
 TOPE_DIARIO = 40            # mensajes en frío por día (cuidar la reputación del número)
 
 _TEL = "RIGHT(REGEXP_REPLACE(COALESCE({c}, ''), '[^0-9]', '', 'g'), 10)"
@@ -197,6 +197,39 @@ def _contexto(cur) -> Dict[str, Any]:
     return {"inventario": [(f, comp._ficha_desde_propiedad(f)) for f in filas], "pedidos": pedidos}
 
 
+# Departamentos y el país: «tu apartamento en Antioquia» no dice nada y suena a dato mal leído.
+_LUGARES_VAGOS = {"antioquia", "colombia", "cundinamarca", "valle", "valle del cauca", "atlantico", "bolivar",
+                  "santander", "risaralda", "caldas", "quindio", "boyaca", "tolima", "huila", "meta", "cordoba",
+                  "narino", "cauca", "magdalena", "cesar", "sucre", "choco", "otro", "otra", "n/a", "na"}
+
+
+def _lugar(*opciones) -> Optional[str]:
+    for x in opciones:
+        if x and str(x).strip() and _sin_tildes(str(x).strip().lower()) not in _LUGARES_VAGOS:
+            return str(x).strip()
+    return None
+
+
+def _encaja(p: Dict[str, Any], crit: Dict[str, Any]) -> bool:
+    """Para el gancho, más estricto que el puntaje del buscador: lo que le decimos al agente tiene que
+    sonar a match. Un apartaestudio solo va con quien busca apartaestudio (y al revés), y si el pedido pide
+    habitaciones, el inmueble las tiene que tener (dic-2026: «apartaestudio… busca 3 habitaciones»)."""
+    tipo = _sin_tildes((p.get("tipo_propiedad") or "").lower())
+    tipos = [_sin_tildes(str(t).lower()) for t in crit.get("tipos") or [] if t]
+    estudio = "estudio" in tipo
+    if tipos and estudio != any("estudio" in t for t in tipos):
+        return False
+    minimo = crit.get("habitaciones_min")
+    if minimo:
+        try:
+            hab, minimo = int(p.get("habitaciones") or 0), int(minimo)
+        except (TypeError, ValueError):
+            return False
+        if hab < minimo:
+            return False
+    return True
+
+
 def _resumen_pedido(crit: Dict[str, Any]) -> Optional[str]:
     tipos = [t for t in crit.get("tipos") or [] if t]
     zonas = [z for z in crit.get("zonas") or [] if z][:2]
@@ -206,7 +239,8 @@ def _resumen_pedido(crit: Dict[str, Any]) -> Optional[str]:
     s = tipos[0].lower()
     if crit.get("habitaciones_min"):
         s += f" de {crit['habitaciones_min']} habitaciones"
-    lugar = " o ".join(zonas) or (ciudades[0] if ciudades else None)
+    zonas = [z for z in zonas if _lugar(z)]
+    lugar = " o ".join(zonas) or _lugar(*ciudades)
     if lugar:
         s += f" en {lugar}"
     tope = _millones(crit.get("presupuesto_max"))
@@ -219,7 +253,7 @@ def _resumen_inmueble(p: Dict[str, Any]) -> str:
     s = (p.get("tipo_propiedad") or "inmueble").lower()
     if p.get("habitaciones"):
         s += f" de {int(p['habitaciones'])} habitaciones"
-    lugar = p.get("barrio") or p.get("zona") or p.get("ciudad")
+    lugar = _lugar(p.get("barrio"), p.get("zona"), p.get("ciudad"))
     if lugar:
         s += f" en {lugar}"
     precio = _millones(p.get("precio"))
@@ -253,6 +287,8 @@ def _gancho_inmueble(cur, tel: str, ctx: Dict[str, Any]) -> Optional[Dict[str, A
             tope = ped["criterios"].get("presupuesto_max")
             if precio and tope and precio > float(tope) * 1.3:
                 continue
+            if not _encaja(p, ped["criterios"]):
+                continue
             puntaje, _r, descartado = comp.puntuar(ficha, ped["criterios"])
             if not descartado and puntaje >= UMBRAL:
                 n += 1
@@ -261,7 +297,7 @@ def _gancho_inmueble(cur, tel: str, ctx: Dict[str, Any]) -> Optional[Dict[str, A
         if n and (not mejor or n > mejor["n"]):
             mejor = {"tipo": "inmueble", "n": n, "propiedad_id": p["id"],
                      "tipo_inmueble": (p.get("tipo_propiedad") or "inmueble").lower(),
-                     "zona": p.get("barrio") or p.get("zona") or p.get("ciudad"),
+                     "zona": _lugar(p.get("barrio"), p.get("zona"), p.get("ciudad")),
                      "precio": int(p["precio"]) if p.get("precio") else None,
                      "comprador": _resumen_pedido(top_pedido["criterios"]) if top_pedido else None,
                      "pedido_id": top_pedido["id"] if top_pedido else None}
@@ -284,7 +320,7 @@ def _gancho_pedido(cur, tel: str, ctx: Dict[str, Any]) -> Optional[Dict[str, Any
         return None
     n, top, top_p = 0, -1, None
     for p, ficha in ctx["inventario"]:
-        if p["dueno_tel"] == tel:
+        if p["dueno_tel"] == tel or not _encaja(p, crit):
             continue
         puntaje, _r, descartado = comp.puntuar(ficha, crit)
         if not descartado and puntaje >= UMBRAL:
@@ -350,12 +386,20 @@ _NO_NOMBRES = {"inmobiliaria", "inmuebles", "asesor", "asesora", "agente", "bien
 
 
 def _primer_nombre(nombre: Optional[str]) -> Optional[str]:
+    """El primer nombre de pila conocido (nombres_pila.NOMBRES), o None. Solo los de la lista: el nombre del
+    perfil de WhatsApp a veces es el del negocio y «Hola Projency» delata el envío masivo (dic-2026)."""
+    from src.services.nombres_pila import NOMBRES
     if not nombre:
         return None
-    for tok in re.split(r"[\s,.|/-]+", nombre.strip()):
-        if tok.isalpha() and len(tok) >= 3 and tok.lower() not in _NO_NOMBRES:
+    for tok in re.split(r"[\s,.|/()_-]+", nombre.strip())[:3]:
+        if tok.isalpha() and tok.lower() not in _NO_NOMBRES and _sin_tildes(tok.lower()) in NOMBRES:
             return tok.capitalize()
     return None
+
+
+def _sin_tildes(s: str) -> str:
+    import unicodedata
+    return "".join(c for c in unicodedata.normalize("NFD", s) if unicodedata.category(c) != "Mn")
 
 
 def _variante(tel: str, n: int) -> int:
