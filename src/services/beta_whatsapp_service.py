@@ -5,7 +5,7 @@ El worker llama `tanda()` a las :00 y :30. Reglas:
   - Horario de Bogotá: lunes a viernes de 8 a. m. a 6 p. m.; sábado y domingo nada (dic-2026).
   - Tope diario (beta_campana.tope_diario, 50 por defecto), repartido entre los turnos que quedan
     del día para que no salgan todos de golpe.
-  - Solo con la campaña activa (interruptor en Admin › Ventas) y la plantilla configurada.
+  - Solo con la campaña activa (interruptor en Admin › WhatsApp) y la plantilla configurada.
   - A cada agente le sale UNA invitación en la vida (invitacion_at); los que ya tienen cuenta,
     los cerrados y los excluidos no salen.
 
@@ -88,7 +88,7 @@ def video_url() -> Optional[str]:
 
 # ── la campaña ───────────────────────────────────────────────────────────────
 
-def campana() -> Dict[str, Any]:
+def campana(limite_meta: Optional[str] = None) -> Dict[str, Any]:
     with get_db() as db:
         c = fetch_one(db.cursor, "SELECT activa, tope_diario, actualizado_por, actualizado_at FROM beta_campana WHERE id = 1")
     c = dict(c or {"activa": False, "tope_diario": 50})
@@ -98,8 +98,33 @@ def campana() -> Dict[str, Any]:
     c["horario"] = "L-V 8 a. m.–6 p. m. · sábado y domingo no"
     c["en_horario"] = turnos_restantes(datetime.now(TZ)) > 0
     with get_db() as db:
-        c.update(tope_hoy(db.cursor, int(c.get("tope_diario") or 0)))
+        c.update(tope_hoy(db.cursor, int(c.get("tope_diario") or 0), limite_meta))
     return c
+
+
+NUMERO_LINEA = os.getenv("FYNDER_WA_NUMERO", "+57 323 908 9461")
+_LINEA_CACHE: Dict[str, Any] = {"at": 0.0, "datos": None}
+LINEA_CACHE_SEG = 300
+
+
+def linea() -> Dict[str, Any]:
+    """Estado de la línea para la barra del admin: número, calidad de Meta y límite. Se guarda 5 min en
+    memoria para no pegarle a Kapso con cada refresco; si Kapso falla, lo dice sin tumbar la página."""
+    ahora = time.time()
+    if _LINEA_CACHE["datos"] and ahora - _LINEA_CACHE["at"] < LINEA_CACHE_SEG:
+        return _LINEA_CACHE["datos"]
+    datos: Dict[str, Any] = {"numero": NUMERO_LINEA, "calidad": None, "limite": None, "estado": None, "error": None}
+    if not kapso.configurado():
+        datos["error"] = "Kapso no está configurado"
+    else:
+        try:
+            datos.update(kapso.estado_linea())
+        except kapso.KapsoError as e:
+            datos["error"] = e.mensaje[:200]
+    datos["limite_campana"] = int(LIMITES_META.get(datos.get("limite") or "", 0) * LIMITE_USO) or None
+    datos["revisado_at"] = datetime.now(timezone.utc).isoformat()
+    _LINEA_CACHE.update(at=ahora, datos=datos)
+    return datos
 
 
 def configurar(activa: Optional[bool] = None, tope_diario: Optional[int] = None, admin: Optional[str] = None) -> Dict[str, Any]:
@@ -164,7 +189,7 @@ def _apagar_por_calidad(calidad: str, log=print) -> None:
         from src.services import correo_service as correo
         txt = (f"Meta bajó la calidad de la línea de WhatsApp de las invitaciones a {calidad}. "
                "La campaña se apagó sola para no perder el número. Revisa el inbox (bloqueos, reportes, "
-               "respuestas molestas) y vuelve a prenderla en Admin › Ventas › WhatsApp con un tope más bajo.")
+               "respuestas molestas) y vuelve a prenderla en Admin › WhatsApp con un tope más bajo.")
         for para in correo.avisos_registro():
             correo.enviar(para, f"⚠️ Campaña de WhatsApp apagada: calidad {calidad}", f"<p>{txt}</p>", txt,
                           "beta-calidad", esperar=True)

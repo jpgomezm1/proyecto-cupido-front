@@ -135,11 +135,14 @@ def sembrar():
 
 
 # ── WhatsApp (Kapso) e invitaciones a la beta (migración 089) ────────────────
+# El módulo Admin › WhatsApp (mvp-tu360/src/pages/admin/whatsapp/). Las acciones sobre el agente
+# (no le interesa, no escribirle más, notas) usan POST /agentes/<tel> de arriba.
 #
-#   GET  /api/admin/ventas/whatsapp/hilos?filtro=todos|sin_leer|respondieron|aceptaron&q=
-#   GET  /api/admin/ventas/whatsapp/hilos/<id>          → mensajes (y lo marca leído)
+#   GET  /api/admin/ventas/whatsapp/hilos?filtro=<vista>&q=   vistas: todos, sin_leer, respondieron, aceptaron,
+#                                                         registrados, ia, escaladas, excluidos (con conteos)
+#   GET  /api/admin/ventas/whatsapp/hilos/<id>          → mensajes, agente, gancho, eventos, cuenta (y lo marca leído)
 #   POST /api/admin/ventas/whatsapp/hilos/<id>/responder {texto}   (solo dentro de las 24 h)
-#   GET  /api/admin/ventas/beta                          → campaña, embudo y la próxima tanda
+#   GET  /api/admin/ventas/beta                          → campaña, embudo, la próxima tanda y el estado de la línea
 #   POST /api/admin/ventas/beta                          {activa?, tope_diario?}
 
 @admin_ventas_bp.route('/whatsapp/hilos', methods=['GET'])
@@ -182,8 +185,9 @@ def beta_estado():
     from src.services import beta_whatsapp_service as beta
     from src.services import whatsapp_inbox_service as inbox
     try:
-        return _ok({"campana": beta.campana(), "metricas": inbox.metricas(_int('dias', 30, 120) or 30),
-                    "proxima": beta.proxima_tanda(5)})
+        linea = beta.linea()
+        return _ok({"campana": beta.campana(linea.get("limite")), "metricas": inbox.metricas(_int('dias', 30, 120) or 30),
+                    "proxima": beta.proxima_tanda(5), "linea": linea})
     except Exception as e:  # noqa: BLE001
         return _fallo(e, 'beta_estado')
 

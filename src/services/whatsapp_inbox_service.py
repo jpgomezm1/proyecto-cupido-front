@@ -3,7 +3,7 @@ Inbox de WhatsApp de la línea de ventas (Kapso), migración 089. Adaptado del d
 
     procesar_webhook(evento, payload, clave)   guarda el evento (idempotente) y lo aplica
     registrar_saliente / marcar_enviado        lo que Fynder manda (tanda, respuesta sola o el admin)
-    listar_hilos / detalle / responder         la bandeja de Admin › Ventas › WhatsApp
+    listar_hilos / detalle / responder         la bandeja de Admin › WhatsApp (vistas en VISTAS)
     metricas                                   el desempeño de la campaña de la beta
 
 Una persona = un hilo (por su celular). El estado de un mensaje solo sube: los webhooks
@@ -239,31 +239,54 @@ def _estado(m: Dict[str, Any], estado: str) -> str:
 
 # ── bandeja del admin ────────────────────────────────────────────────────────
 
+# Las vistas del módulo Admin › WhatsApp (dic-2026). Cada una es una condición sobre `b` (la consulta de abajo):
+#   escalada: lo último es del agente y la IA lo dejó para una persona (ia_escalar / ia_escalo después de su mensaje).
+#   ia:       la última respuesta que salió la mandó la IA.
+VISTAS = {
+    "todos": "TRUE",
+    "sin_leer": "b.sin_leer > 0",
+    "respondieron": "b.ultimo_entrante_at IS NOT NULL",
+    "aceptaron": "b.acepto_at IS NOT NULL",
+    "registrados": "b.registrado_at IS NOT NULL",
+    "ia": "b.ultimo_saliente_por = 'ia'",
+    "escaladas": "b.escalada",
+    "excluidos": "b.estado = 'excluido'",
+}
+
+_BASE_HILOS = """
+    WITH b AS (
+        SELECT h.id, h.telefono_10, h.nombre_perfil, h.ultimo_mensaje_at, h.ultimo_entrante_at, h.ultimo_preview,
+               h.ultima_direccion, h.sin_leer, v.nombre, v.inmobiliaria, v.estado, v.acepto_at, v.registrado_at,
+               v.user_id, ult.enviado_por AS ultimo_saliente_por, ult.origen AS ultimo_saliente_origen,
+               (h.ultima_direccion = 'in' AND h.ultimo_entrante_at IS NOT NULL AND EXISTS (
+                    SELECT 1 FROM ventas_eventos e WHERE e.telefono_10 = h.telefono_10
+                      AND e.tipo IN ('ia_escalar', 'ia_escalo') AND e.creado_at >= h.ultimo_entrante_at
+               )) AS escalada
+        FROM wa_hilos h
+        LEFT JOIN ventas_agentes v ON v.telefono_10 = h.telefono_10
+        LEFT JOIN LATERAL (
+            SELECT m.enviado_por, m.origen FROM wa_mensajes m
+            WHERE m.hilo_id = h.id AND m.direccion = 'out' ORDER BY m.ocurrido_at DESC, m.id DESC LIMIT 1
+        ) ult ON TRUE
+        WHERE h.ultimo_mensaje_at IS NOT NULL
+    )
+"""
+
+
 def listar_hilos(filtro: str = "todos", q: Optional[str] = None, limite: int = 100) -> Dict[str, Any]:
-    cond, params = ["h.ultimo_mensaje_at IS NOT NULL"], []
-    if filtro == "sin_leer":
-        cond.append("h.sin_leer > 0")
-    elif filtro == "respondieron":
-        cond.append("h.ultimo_entrante_at IS NOT NULL")
-    elif filtro == "aceptaron":
-        cond.append("v.acepto_at IS NOT NULL")
+    """Los hilos de una vista (con búsqueda) y el conteo de todas las vistas, sin la búsqueda."""
+    cond, params = [VISTAS.get(filtro, "TRUE")], []
     if q:
-        cond.append("(h.telefono_10 LIKE %s OR h.nombre_perfil ILIKE %s OR v.nombre ILIKE %s)")
-        params += [f"%{q}%", f"%{q}%", f"%{q}%"]
+        cond.append("(b.telefono_10 LIKE %s OR b.nombre_perfil ILIKE %s OR b.nombre ILIKE %s OR b.inmobiliaria ILIKE %s)")
+        params += [f"%{q}%"] * 4
     with get_db() as db:
         cur = db.cursor
-        filas = fetch_all(cur, f"""
-            SELECT h.id, h.telefono_10, h.nombre_perfil, h.ultimo_mensaje_at, h.ultimo_entrante_at, h.ultimo_preview,
-                   h.ultima_direccion, h.sin_leer, v.nombre, v.inmobiliaria, v.estado, v.acepto_at, v.registrado_at,
-                   v.user_id
-            FROM wa_hilos h LEFT JOIN ventas_agentes v ON v.telefono_10 = h.telefono_10
-            WHERE {' AND '.join(cond)}
-            ORDER BY h.ultimo_mensaje_at DESC LIMIT %s
+        filas = fetch_all(cur, f"""{_BASE_HILOS}
+            SELECT * FROM b WHERE {' AND '.join(cond)}
+            ORDER BY b.ultimo_mensaje_at DESC LIMIT %s
         """, (*params, limite))
-        conteos = fetch_one(cur, """
-            SELECT COUNT(*) AS todos, COUNT(*) FILTER (WHERE sin_leer > 0) AS sin_leer,
-                   COUNT(*) FILTER (WHERE ultimo_entrante_at IS NOT NULL) AS respondieron
-            FROM wa_hilos WHERE ultimo_mensaje_at IS NOT NULL
+        conteos = fetch_one(cur, f"""{_BASE_HILOS}
+            SELECT {', '.join(f'COUNT(*) FILTER (WHERE {c}) AS {k}' for k, c in VISTAS.items())} FROM b
         """)
         cambio = scalar(cur, "SELECT MAX(actualizado_at) FROM wa_hilos")
     return {"hilos": [{k: _iso(v) for k, v in f.items()} for f in filas], "conteos": conteos,
@@ -275,7 +298,9 @@ def detalle(hid: int) -> Dict[str, Any]:
         cur = db.cursor
         h = fetch_one(cur, """
             SELECT h.*, v.nombre, v.inmobiliaria, v.estado, v.gancho, v.inmuebles_activos, v.pedidos_90d,
-                   v.invitacion_at, v.acepto_at, v.registrado_at, v.user_id, v.notas
+                   v.invitacion_at, v.acepto_at, v.registrado_at, v.user_id, v.notas, v.fuente, v.prioridad,
+                   v.enviado_at, v.reunion_at, v.reintentos, v.reintentar_despues,
+                   (v.telefono_10 IS NOT NULL) AS en_lista
             FROM wa_hilos h LEFT JOIN ventas_agentes v ON v.telefono_10 = h.telefono_10 WHERE h.id = %s
         """, (hid,))
         if not h:
@@ -285,13 +310,35 @@ def detalle(hid: int) -> Dict[str, Any]:
                    entregado_at, leido_at
             FROM wa_mensajes WHERE hilo_id = %s ORDER BY ocurrido_at, id LIMIT 500
         """, (hid,))
+        eventos = fetch_all(cur, """
+            SELECT tipo, detalle, creado_por, creado_at FROM ventas_eventos
+            WHERE telefono_10 = %s ORDER BY creado_at DESC, id DESC LIMIT 60
+        """, (h["telefono_10"],))
+        cuenta = fetch_one(cur, """
+            SELECT id, nombre, email, fecha_creacion, ultimo_login FROM chat_users WHERE id = %s
+        """, (h["user_id"],)) if h.get("user_id") else None
+        escalada = bool(h.get("ultima_direccion") == "in" and h.get("ultimo_entrante_at") and scalar(cur, """
+            SELECT 1 FROM ventas_eventos WHERE telefono_10 = %s AND tipo IN ('ia_escalar', 'ia_escalo')
+              AND creado_at >= %s LIMIT 1
+        """, (h["telefono_10"], h["ultimo_entrante_at"])))
         cur.execute("UPDATE wa_hilos SET sin_leer = 0 WHERE id = %s", (hid,))
         db.conn.commit()
     ventana = h.get("ultimo_entrante_at")
     from datetime import datetime, timedelta, timezone
     abierta = bool(ventana and ventana > datetime.now(timezone.utc) - timedelta(hours=24))
+    gancho_texto = None
+    if h.get("en_lista") and h.get("gancho"):
+        from src.services import beta_whatsapp_service as beta
+        try:
+            gancho_texto = beta.frase_gancho(h)
+        except Exception:  # noqa: BLE001 — un gancho viejo con otra forma no tumba la bandeja
+            gancho_texto = None
     return {"hilo": {k: _iso(v) for k, v in h.items()},
             "mensajes": [{k: _iso(v) for k, v in m.items()} for m in msgs],
+            "eventos": [{k: _iso(v) for k, v in e.items()} for e in eventos],
+            "cuenta": {k: _iso(v) for k, v in cuenta.items()} if cuenta else None,
+            "gancho_texto": gancho_texto,
+            "escalada": escalada,
             "ventana_abierta": abierta,
             "ventana_hasta": _iso(ventana + timedelta(hours=24)) if ventana else None}
 

@@ -85,7 +85,7 @@ def main() -> None:
         with get_db() as db:
             agente = fetch_one(db.cursor, "SELECT * FROM ventas_agentes WHERE telefono_10 = %s", (tel,))
         ok = beta.invitar(dict(agente))
-        print(f"{'Enviada' if ok else 'NO salió'} a …{tel[-4:]}. Mira el inbox en Admin › Ventas › WhatsApp y toca "
+        print(f"{'Enviada' if ok else 'NO salió'} a …{tel[-4:]}. Mira el inbox en Admin › WhatsApp y toca "
               "«Sí, quiero entrar»: si ese celular no tiene cuenta en Fynder, te llega el link de un toque.")
     if a.webhook:
         existentes = [w for w in kapso.webhooks() if (w.get("url") or "").rstrip("/") == a.webhook.rstrip("/")]
