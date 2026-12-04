@@ -101,6 +101,8 @@ _HERRAMIENTA = {
                                       "description": "Barrios o sectores que NO quiere."},
             "cerca_de": {"type": "array", "items": {"type": "string"},
                          "description": "Lugares de referencia: colegios, centros comerciales, vías, estaciones."},
+            "cerca_radio_m": {"type": ["integer", "null"],
+                              "description": "A cuántos metros de cerca_de debe estar, solo si lo dice ('a 500 m de', 'a 5 cuadras' = 500)."},
             "edificios_referencia": {"type": "array", "items": {"type": "string"},
                                      "description": "Unidades o edificios que le gustan como referencia ('tipo Cibeles')."},
             "obligatorias": {"type": "array", "items": {"type": "string", "enum": CARACTERISTICAS},
@@ -139,7 +141,10 @@ dos ubicaciones. "El Poblado" o "Laureles" son sectores válidos. El nombre de u
 NO es una ubicación.
 - "Todo el Poblado excepto Astorga…" → ubicaciones [El Poblado] y ubicaciones_excluidas [Astorga, …].
 - "Le gusta tipo Cibeles, Aguas del Bosque" → edificios_referencia.
-- "Cerca del colegio Montessori / de Oviedo / del metro" → cerca_de.
+- "Cerca del colegio Montessori / de Oviedo / del metro" → cerca_de. "A 500 metros de la Tomatera", \
+"máximo 5 cuadras del Éxito" → cerca_de [Tomatera] y cerca_radio_m 500 (una cuadra ≈ 100 m).
+- Lo que el cliente NO tiene o NO necesita ("no tiene mascotas", "no tiene carro", "no trabaja desde \
+la casa") no se anota en ningún campo: no filtra nada.
 - Lo que dice "debe", "indispensable", "muy importante", "OJO" → obligatorias si es una característica \
 del vocabulario; "ojalá", "le gusta", "preferible" → deseables.
 - "Con parqueadero" = parqueaderos_min 1 (NO es parqueadero_cubierto, salvo que diga "cubierto"). "No primer piso" = piso_min 2.
@@ -172,6 +177,9 @@ def _llamar(modelo: str, mensajes: List[dict]) -> Dict[str, Any]:
     return next(b for b in r.content if b.type == "tool_use").input
 
 
+_NEGATIVA = re.compile(r"^\s*no\s+(tiene|tienen|necesita|necesitan|trabaja|trabajan|usa|requiere)\b", re.I)
+
+
 def _validar(p: Dict[str, Any]) -> Dict[str, Any]:
     """Rangos sanos y conversión de moneda. Lo absurdo se descarta en vez de filtrar mal."""
     def num(k, lo, hi):
@@ -198,8 +206,15 @@ def _validar(p: Dict[str, Any]) -> Dict[str, Any]:
     for k, lo, hi in (("habitaciones_min", 0, 20), ("habitaciones_max", 0, 20), ("banos_min", 0, 20),
                       ("parqueaderos_min", 0, 20), ("area_min", 5, 100000), ("area_max", 5, 100000),
                       ("piso_min", -2, 80), ("piso_max", -2, 80), ("estrato_min", 1, 6),
-                      ("antiguedad_max_anios", 0, 100), ("cantidad", 1, 30)):
+                      ("antiguedad_max_anios", 0, 100), ("cantidad", 1, 30), ("cerca_radio_m", 100, 10000)):
         num(k, lo, hi)
+    if p.get("cerca_radio_m"):
+        p["cerca_radio_m"] = int(p["cerca_radio_m"])
+    if not p.get("cerca_de"):
+        p["cerca_radio_m"] = None
+    # «No tiene mascotas»: un dato negativo no filtra; solo ensucia el perfil.
+    p["otras_preferencias"] = [x for x in p.get("otras_preferencias") or []
+                               if isinstance(x, str) and x.strip() and not _NEGATIVA.match(x)]
     if p.get("cantidad"):
         p["cantidad"] = int(p["cantidad"])
     p["tipos"] = [t for t in p.get("tipos") or [] if t in TIPOS]
@@ -559,7 +574,7 @@ def _millones(v) -> str:
 
 def _ubicaciones(ped: Dict[str, Any]) -> Dict[str, Any]:
     g = gazetteer()
-    zonas, anclas, municipios = [], [], set()
+    zonas, anclas, municipios, cerca = [], [], set(), []
     for u in ped.get("ubicaciones") or []:
         r = g.resolver(u["nombre"])
         if r.get("municipio"):
@@ -572,10 +587,12 @@ def _ubicaciones(ped: Dict[str, Any]) -> Dict[str, Any]:
         c = g.lugar(lugar)
         if c:
             anclas.append((lugar, c))
+            if lugar in (ped.get("cerca_de") or []):
+                cerca.append((lugar, c))
     excluidas = set()
     for x in ped.get("ubicaciones_excluidas") or []:
         excluidas |= g.resolver(x).get("claves") or {_clave(x)}
-    return {"zonas": zonas, "anclas": anclas, "municipios": municipios, "excluidas": excluidas}
+    return {"zonas": zonas, "anclas": anclas, "municipios": municipios, "excluidas": excluidas, "cerca": cerca}
 
 
 def _en(claves: set, *textos) -> bool:
@@ -669,6 +686,38 @@ def _puntuar(p: Dict[str, Any], ped: Dict[str, Any], ub: Dict[str, Any]) -> Opti
         else:
             no_cumple.append(f"zona: {nombre_lugar}")
 
+    # «Cerca de la Tomatera» dentro de El Poblado: también ordena por distancia adentro de la zona
+    # (antes solo contaba para lo de afuera). Con radio dicho («a 500 m») la distancia pesa como un
+    # obligatorio (multiplica el puntaje); sin radio (1 km) solo ajusta la parte de ubicación.
+    distancia, cerca_sin_dato, f_radio = None, None, 1.0
+    con_radio = bool(ped.get("cerca_radio_m"))
+    if ub.get("cerca") and (con_radio or s_ub >= 1 or not (ub["zonas"] or ub["municipios"])):
+        radio = (ped.get("cerca_radio_m") or 1000) / 1000
+        if p.get("lat") and p.get("lng"):
+            d, lugar = min((_km((float(p["lat"]), float(p["lng"])), c), n) for n, c in ub["cerca"])
+            distancia = (d, lugar)
+            texto = f"a {_metros(d)} de {lugar}"
+            if d <= radio:
+                f_cerca = 1.0
+                cumple.insert(0, texto)
+            elif d <= 2 * radio:
+                f_cerca = 0.85
+                cumple.append(texto)
+            else:
+                f_cerca = 0.6 if d <= 4 * radio else 0.4
+                no_cumple.insert(0, texto)
+        else:
+            f_cerca = 0.75
+            cerca_sin_dato = ub["cerca"][0][0]
+            if con_radio:
+                no_cumple.append(f"ubicación exacta sin confirmar (¿cerca de {cerca_sin_dato}?)")
+        if con_radio:
+            f_radio = {1.0: 1.0, 0.85: 0.85, 0.6: 0.65, 0.4: 0.5, 0.75: 0.8}[f_cerca]
+            if f_cerca == 1.0:
+                s_ub = 1.0
+        else:
+            s_ub = f_cerca if not (ub["zonas"] or ub["municipios"]) else s_ub * f_cerca
+
     # Precio (0–1)
     s_pr = 1.0
     pmax, pmin, precio = ped.get("presupuesto_max"), ped.get("presupuesto_min"), float(p["precio"])
@@ -688,6 +737,8 @@ def _puntuar(p: Dict[str, Any], ped: Dict[str, Any], ub: Dict[str, Any]) -> Opti
     partes = []
     # Lo que pidió más allá de lo que se ve en la tarjeta: sí / no / por confirmar (la publicación no lo dice).
     requisitos = []
+    if cerca_sin_dato:
+        requisitos.append({"texto": f"cerca de {cerca_sin_dato}", "estado": "duda"})
 
     def minimo(valor, req, etq, unidad=""):
         if not req:
@@ -775,12 +826,16 @@ def _puntuar(p: Dict[str, Any], ped: Dict[str, Any], ub: Dict[str, Any]) -> Opti
         score *= 0.55
     if s_pr < 0.3:
         score *= 0.6
-    score *= factor_oblig
+    score *= factor_oblig * f_radio
     # Con meses publicado, más riesgo de que ya se haya vendido aunque el portal lo siga mostrando
     # (22-nov-2026: 3 de 13 contactos de avisos con más de 5 meses estaban vendidos). Desempata, no excluye.
     score *= _factor_antiguedad(p.get("fecha_creacion"))
     return {"id": p["id"], "score": round(score * 100, 1), "cumple": cumple[:6], "no_cumple": no_cumple[:4],
-            "requisitos": requisitos, "_p": p}
+            "requisitos": requisitos, "_p": {**p, "_distancia": distancia} if distancia else p}
+
+
+def _metros(km: float) -> str:
+    return f"{int(round(km * 1000, -1))} m" if km < 1 else f"{km:.1f} km".replace(".", ",")
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -811,6 +866,8 @@ def _ficha_corta(p: Dict[str, Any]) -> str:
             datos.append(f"{float(p[k]):g} {etq}" if k in ("area",) else f"{etq} {p[k]}" if k in ("piso", "estrato", "ano") else f"{p[k]} {etq}")
     if p.get("caracteristicas"):
         datos.append("características: " + ", ".join(p["caracteristicas"][:12]))
+    if p.get("_distancia"):
+        datos.append(f"a {_metros(p['_distancia'][0])} de {p['_distancia'][1]}")
     return " · ".join(datos) + (f"\n  {p['resumen']}" if p.get("resumen") else "") + \
         (f"\n  Título: {p['titulo']}" if p.get("titulo") else "")
 
@@ -947,7 +1004,8 @@ def chips(ped: Dict[str, Any]) -> List[Dict[str, str]]:
     for x in ped.get("ubicaciones_excluidas") or []:
         out.append({"tipo": "zona", "texto": f"Sin {x}"})
     for x in ped.get("cerca_de") or []:
-        out.append({"tipo": "zona", "texto": f"Cerca de {x}"})
+        r = ped.get("cerca_radio_m")
+        out.append({"tipo": "zona", "texto": f"A {_metros(r / 1000)} de {x}" if r else f"Cerca de {x}"})
     for x in ped.get("edificios_referencia") or []:
         out.append({"tipo": "zona", "texto": f"Como {x}"})   # «tipo Cibeles»: una referencia, no un lugar
     pmin, pmax = ped.get("presupuesto_min"), ped.get("presupuesto_max")

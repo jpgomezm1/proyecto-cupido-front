@@ -26,7 +26,7 @@ ESTADOS_INMUEBLE = {"sugerido", "enviado", "le_gusta", "visita", "descartado"}
 _CLAVES_PERFIL = {
     "negocio", "tipos", "ubicaciones", "ubicaciones_excluidas", "cerca_de", "edificios_referencia",
     "presupuesto_min", "presupuesto_max", "habitaciones_min", "habitaciones_max", "banos_min",
-    "parqueaderos_min", "area_min", "area_max", "piso_min", "piso_max", "estrato_min",
+    "parqueaderos_min", "cerca_radio_m", "area_min", "area_max", "piso_min", "piso_max", "estrato_min",
     "antiguedad_max_anios", "administracion_max", "obligatorias", "deseables", "estados",
     "otras_preferencias", "moneda",
 }
@@ -184,6 +184,9 @@ def crear(user_id: int, datos: Dict[str, Any]) -> Dict[str, Any]:
             perfil = perfil_desde_texto(datos["descripcion"], perfil or None)
         except Exception as e:  # noqa: BLE001 — sin IA el cliente se crea igual
             print(f"[CLIENTES] No pude interpretar la descripción: {e}")
+        if "notas" not in campos:
+            from datetime import datetime
+            campos["notas"] = f"{datetime.now().strftime('%d/%m')} · Le contaste a Findy: {datos['descripcion'].strip()}"[:4000]
     import json
     with get_db() as db:
         cur = db.cursor
@@ -249,6 +252,12 @@ def actualizar(user_id: int, cliente_id: int, datos: Dict[str, Any]) -> Dict[str
             raise ClienteError("ia_no_disponible", "Findy no pudo leer ese texto ahora. Intenta de nuevo.") from e
     if perfil is not None:
         campos["perfil"] = json.dumps(perfil)
+    if (datos.get("descripcion") or "").strip() and "notas" not in campos:
+        # Lo que el agente le contó a Findy queda en las notas del cliente: lo puede releer y corregir.
+        from datetime import datetime
+        dia = datetime.now().strftime("%d/%m")
+        linea = f"{dia} · Le contaste a Findy: {datos['descripcion'].strip()}"
+        campos["notas"] = ((f"{actual.get('notas')}\n" if actual.get("notas") else "") + linea)[-4000:]
     if campos:
         with get_db() as db:
             sets = ", ".join(f"{k} = %s" for k in campos)
