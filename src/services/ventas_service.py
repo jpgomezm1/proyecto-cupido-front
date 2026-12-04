@@ -34,6 +34,8 @@ CERRADOS = ("fundador", "pago", "no_interesa", "excluido")
 UMBRAL = 70                 # mismo puntaje que las alertas y los encargos
 MINIMO_GANCHO = 3           # con menos de 3 coincidencias el gancho no impresiona: mensaje general
 DIAS_INMUEBLES_NUEVOS = 14
+DIAS_RECIENTE = 60          # el inmueble o el pedido del agente que usamos de gancho: de los últimos 2 meses
+GANCHO_V = 2                # versión del gancho: con el match concreto (dic-2026)
 TOPE_DIARIO = 40            # mensajes en frío por día (cuidar la reputación del número)
 
 _TEL = "RIGHT(REGEXP_REPLACE(COALESCE({c}, ''), '[^0-9]', '', 'g'), 10)"
@@ -176,10 +178,12 @@ def _contexto(cur) -> Dict[str, Any]:
     filas = fetch_all(cur, f"""
         SELECT p.id, p.titulo, p.tipo_propiedad, p.tipo_negocio, p.ciudad, p.zona, p.precio, p.habitaciones,
                p.banos, p.parqueaderos, p.area_construida, p.amenidades_internas, p.amenidades_externas,
-               LEFT(p.descripcion, 600) AS descripcion,
+               LEFT(p.descripcion, 600) AS descripcion, b.nombre AS barrio,
                {_TEL.format(c="COALESCE(p.telefono, p.agente_captador_telefono)")} AS dueno_tel
         FROM propiedades p
-        WHERE p.activa AND p.fecha_creacion > NOW() - INTERVAL '{DIAS_INMUEBLES_NUEVOS} days'
+        LEFT JOIN propiedad_barrio pb ON pb.propiedad_id = p.id
+        LEFT JOIN barrios b ON b.id = pb.barrio_id
+        WHERE p.activa AND p.precio > 0 AND p.fecha_creacion > NOW() - INTERVAL '{DIAS_RECIENTE} days'
     """)
     # Los mismos pedidos que mira compradores_service.buscar_compradores.
     pedidos = fetch_all(cur, f"""
@@ -211,15 +215,29 @@ def _resumen_pedido(crit: Dict[str, Any]) -> Optional[str]:
     return s
 
 
+def _resumen_inmueble(p: Dict[str, Any]) -> str:
+    s = (p.get("tipo_propiedad") or "inmueble").lower()
+    if p.get("habitaciones"):
+        s += f" de {int(p['habitaciones'])} habitaciones"
+    lugar = p.get("barrio") or p.get("zona") or p.get("ciudad")
+    if lugar:
+        s += f" en {lugar}"
+    precio = _millones(p.get("precio"))
+    if precio:
+        s += f" de {precio}"
+    return s
+
+
 def _gancho_inmueble(cur, tel: str, ctx: Dict[str, Any]) -> Optional[Dict[str, Any]]:
-    """El inmueble del agente (de sus 6 más recientes) con más compradores que encajan."""
+    """El inmueble del agente (de sus 6 más recientes, publicados en los últimos 2 meses) con más
+    compradores que encajan, y el mejor de esos compradores (lo que busca, sin contacto)."""
     from src.services import compradores_service as comp
     props = fetch_all(cur, f"""
         SELECT p.*, b.nombre AS barrio
         FROM propiedades p
         LEFT JOIN propiedad_barrio pb ON pb.propiedad_id = p.id
         LEFT JOIN barrios b ON b.id = pb.barrio_id
-        WHERE p.activa AND p.precio > 0
+        WHERE p.activa AND p.precio > 0 AND p.fecha_creacion > NOW() - INTERVAL '{DIAS_RECIENTE} days'
           AND {_TEL.format(c="COALESCE(p.telefono, p.agente_captador_telefono)")} = %s
         ORDER BY p.fecha_creacion DESC LIMIT 6
     """, (tel,))
@@ -228,7 +246,7 @@ def _gancho_inmueble(cur, tel: str, ctx: Dict[str, Any]) -> Optional[Dict[str, A
         ficha = comp._ficha_desde_propiedad(p)
         precio = ficha.get("precio")
         familia = comp._familia(ficha.get("tipo"))
-        n = 0
+        n, top, top_pedido = 0, -1, None
         for ped in ctx["pedidos"]:
             if ped["tel"] == tel or (familia and ped["familias"] and familia not in ped["familias"]):
                 continue
@@ -238,11 +256,15 @@ def _gancho_inmueble(cur, tel: str, ctx: Dict[str, Any]) -> Optional[Dict[str, A
             puntaje, _r, descartado = comp.puntuar(ficha, ped["criterios"])
             if not descartado and puntaje >= UMBRAL:
                 n += 1
-        if not mejor or n > mejor["n"]:
+                if puntaje > top and _resumen_pedido(ped["criterios"]):
+                    top, top_pedido = puntaje, ped
+        if n and (not mejor or n > mejor["n"]):
             mejor = {"tipo": "inmueble", "n": n, "propiedad_id": p["id"],
                      "tipo_inmueble": (p.get("tipo_propiedad") or "inmueble").lower(),
                      "zona": p.get("barrio") or p.get("zona") or p.get("ciudad"),
-                     "precio": int(p["precio"]) if p.get("precio") else None}
+                     "precio": int(p["precio"]) if p.get("precio") else None,
+                     "comprador": _resumen_pedido(top_pedido["criterios"]) if top_pedido else None,
+                     "pedido_id": top_pedido["id"] if top_pedido else None}
     return mejor
 
 
@@ -260,14 +282,20 @@ def _gancho_pedido(cur, tel: str, ctx: Dict[str, Any]) -> Optional[Dict[str, Any
     busca = _resumen_pedido(crit)
     if not busca:
         return None
-    n = 0
+    n, top, top_p = 0, -1, None
     for p, ficha in ctx["inventario"]:
         if p["dueno_tel"] == tel:
             continue
         puntaje, _r, descartado = comp.puntuar(ficha, crit)
         if not descartado and puntaje >= UMBRAL:
             n += 1
-    return {"tipo": "pedido", "n": n, "pedido_id": ped["id"], "busca": busca, "dias": DIAS_INMUEBLES_NUEVOS}
+            if puntaje > top:
+                top, top_p = puntaje, p
+    if not n:
+        return None
+    return {"tipo": "pedido", "n": n, "pedido_id": ped["id"], "busca": busca, "dias": DIAS_RECIENTE,
+            "inmueble": _resumen_inmueble(top_p) if top_p else None,
+            "propiedad_id": top_p["id"] if top_p else None}
 
 
 def calcular_gancho(cur, tel: str, ctx: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
@@ -275,16 +303,11 @@ def calcular_gancho(cur, tel: str, ctx: Optional[Dict[str, Any]] = None) -> Dict
     if a and a["fuente"] == "hernan":
         g = {"tipo": "hernan"}
     else:
+        # Primero un inmueble reciente del agente con un comprador; si no, un pedido reciente suyo con un
+        # inmueble que le sirve; si no, el mensaje general (dic-2026: un match concreto convierte más).
         ctx = ctx or _contexto(cur)
-        inm = _gancho_inmueble(cur, tel, ctx)
-        ped = _gancho_pedido(cur, tel, ctx)
-        candidatos = [x for x in (inm, ped) if x and x["n"] >= MINIMO_GANCHO]
-        if candidatos:
-            g = max(candidatos, key=lambda x: x["n"])
-        elif a and (a["inmuebles_activos"] or 0) >= 5:
-            g = {"tipo": "inventario", "n": int(a["inmuebles_activos"])}
-        else:
-            g = {"tipo": "general"}
+        g = _gancho_inmueble(cur, tel, ctx) or _gancho_pedido(cur, tel, ctx) or {"tipo": "general"}
+    g["v"] = GANCHO_V
     cur.execute("UPDATE ventas_agentes SET gancho = %s::jsonb, gancho_at = NOW() WHERE telefono_10 = %s",
                 (_json(g), tel))
     return g

@@ -44,7 +44,6 @@ from src.services.db import fetch_all, fetch_one, get_db, scalar
 TZ = timezone(timedelta(hours=-5), "America/Bogota")   # Colombia no tiene horario de verano
 # (hora de inicio, hora de fin) por día de la semana; lunes = 0. Domingo no está: no se manda.
 HORARIO = {0: (8, 18), 1: (8, 18), 2: (8, 18), 3: (8, 18), 4: (8, 18), 5: (8, 12)}
-VIGENCIA_LINK_DIAS = 14
 FALLOS_SEGUIDOS_MAX = 3          # tres envíos rechazados seguidos: para la tanda (algo anda mal)
 # Meta frena plantillas de marketing a quien ya recibió muchas (131049) o por calidad (131050 no: ese es
 # «el usuario dejó de aceptar marketing»). El agente vuelve a la fila a los REINTENTO_DIAS días.
@@ -140,20 +139,31 @@ def _limpio(s: str) -> str:
     return re.sub(r"\s+", " ", s or "").strip()
 
 
+def _articulo(que: str) -> str:
+    femeninos = ("casa", "finca", "oficina", "bodega", "habitación", "habitacion", "parcela", "cabaña", "villa")
+    return "una" if (que or "").lower().startswith(femeninos) else "un"
+
+
 def frase_gancho(a: Dict[str, Any]) -> str:
+    """El match concreto del agente (sin contactos de nadie), o el mensaje general."""
     g = a.get("gancho") or {"tipo": "general"}
-    if a.get("fuente") == "hernan":
-        return "Hernán te contó de lo que estamos haciendo con los inmuebles y los pedidos que circulan entre agentes."
+    def mas(n: int, que: str) -> str:
+        if not n or n < 2:
+            return ""
+        return " Y hay otro más." if n == 2 else f" Y hay {n - 1} {que} más."
     if g.get("tipo") == "inmueble" and g.get("n"):
         que = f"tu {g.get('tipo_inmueble') or 'inmueble'}" + (f" en {g['zona']}" if g.get("zona") else "")
         precio = ventas._millones(g.get("precio"))
-        return f"Vi {que}{f' de {precio}' if precio else ''}: hay {g['n']} compradores en Fynder buscando algo así."
+        frase = f"Encontré un comprador para {que}{f' de {precio}' if precio else ''}"
+        frase += f": busca {g['comprador']}." if g.get("comprador") else "."
+        return frase + mas(g["n"], "compradores") + \
+            " Crea tu cuenta y ves su contacto para cerrar el negocio."
     if g.get("tipo") == "pedido" and g.get("n"):
-        return (f"Vi que buscas {g['busca']} para un cliente: en las últimas dos semanas entraron "
-                f"{g['n']} inmuebles que encajan.")
-    if g.get("tipo") == "inventario" and g.get("n"):
-        return f"Vi que tienes {g['n']} inmuebles publicados y creo que Fynder te puede ayudar a moverlos."
-    return "Te vi activo con inmuebles en Medellín y creo que Fynder te puede servir."
+        frase = f"Para tu cliente que busca {g['busca']} encontré "
+        frase += f"{_articulo(g['inmueble'])} {g['inmueble']}." if g.get("inmueble") else "un inmueble que le sirve."
+        return frase + mas(g["n"], "opciones") + \
+            " Crea tu cuenta y ves el contacto para cerrar el negocio."
+    return "Le escribes a Findy qué busca tu cliente y te lo encuentra entre los inmuebles de los colegas."
 
 
 def parametros(a: Dict[str, Any]) -> List[str]:
@@ -167,9 +177,9 @@ def vista_previa(a: Dict[str, Any]) -> str:
 
 
 def texto_plantilla() -> str:
-    return (f"Hola {{{{1}}}}, soy {FIRMA}, de Fynder. {{{{2}}}}\n\n"
-            "Le escribes a Findy qué busca tu cliente y te lo encuentra entre los inmuebles de los colegas. "
-            "El video te lo muestra 👆\n\n"
+    return (f"Hola {{{{1}}}}, soy {FIRMA}, de Fynder.\n\n{{{{2}}}}\n\n"
+            "Fynder es la red donde los agentes de Medellín cruzan sus inmuebles con lo que buscan sus clientes. "
+            "En el video ves cómo funciona 👆\n\n"
             "¿Quieres usarlo gratis?")
 
 
@@ -182,8 +192,10 @@ def definicion_plantilla(nombre: str, handle_video: Optional[str] = None) -> Dic
         "name": nombre, "language": _idioma(), "category": "MARKETING",
         "components": encabezado + [
             {"type": "BODY", "text": texto_plantilla(),
-             "example": {"body_text": [["Carlos", "Vi tu apartamento en Laureles de $620 millones: hay 14 "
-                                                  "compradores en Fynder buscando algo así."]]}},
+             "example": {"body_text": [["Carlos", "Encontré un comprador para tu apartamento en Laureles de $620 "
+                                                  "millones: busca apartamento de 3 habitaciones en Laureles hasta "
+                                                  "$650 millones. Crea tu cuenta y ves su contacto para cerrar el "
+                                                  "negocio."]]}},
             {"type": "BUTTONS", "buttons": [{"type": "QUICK_REPLY", "text": BOTON_SI},
                                             {"type": "QUICK_REPLY", "text": BOTON_NO}]},
         ],
@@ -201,10 +213,10 @@ def _firma(datos: str) -> str:
 
 
 def token_para(tel: str) -> str:
-    """`<celular>.<vence en epoch base36>.<firma>`: corto, para que el link quepa bien en WhatsApp."""
-    vence = int(time.time()) + VIGENCIA_LINK_DIAS * 86400
-    datos = f"{_base36(int(tel))}.{_base36(vence)}"   # el celular no queda en claro en la analítica
-    return f"{datos}.{_firma(datos)}"
+    """`<celular en base36>.<firma>`: corto, para que el link se vea limpio en WhatsApp. No vence: solo lo
+    recibe el dueño del celular, y crear la cuenta lo gasta (el celular ya no se puede registrar dos veces)."""
+    datos = _base36(int(tel))    # el celular no queda en claro en la analítica
+    return f"{datos}.{_firma(datos)[:12]}"
 
 
 def _base36(n: int) -> str:
@@ -219,15 +231,20 @@ def _base36(n: int) -> str:
 def leer_token(token: str) -> Optional[str]:
     """El celular (10 dígitos) del token, o None si es falso o venció."""
     partes = (token or "").strip().split(".")
-    if len(partes) != 3:
-        return None
-    tel, vence, firma = partes
-    if not hmac.compare_digest(_firma(f"{tel}.{vence}"), firma):
-        return None
-    try:
-        if int(vence, 36) < time.time():
+    if len(partes) == 2:            # el corto (dic-2026)
+        tel, firma = partes
+        if not hmac.compare_digest(_firma(tel)[:12], firma):
             return None
-    except ValueError:
+    elif len(partes) == 3:          # los primeros links, con vencimiento
+        tel, vence, firma = partes
+        if not hmac.compare_digest(_firma(f"{tel}.{vence}"), firma):
+            return None
+        try:
+            if int(vence, 36) < time.time():
+                return None
+        except ValueError:
+            return None
+    else:
         return None
     try:
         return inbox._tel10(str(int(tel, 36)))
@@ -236,8 +253,8 @@ def leer_token(token: str) -> Optional[str]:
 
 
 def link_registro(tel: str) -> str:
-    return (f"{FRONT}/registro?inv={quote(token_para(tel))}&desde=whatsapp"
-            "&utm_source=whatsapp&utm_medium=ventas&utm_campaign=beta")
+    """Corto: /r/<token> lo abre el front como /registro?inv=…&desde=whatsapp (con las UTM)."""
+    return f"{FRONT}/r/{quote(token_para(tel))}"
 
 
 def invitacion(token: str) -> Optional[Dict[str, Any]]:
@@ -355,7 +372,7 @@ def tanda(ahora: Optional[datetime] = None, forzar_cupo: Optional[int] = None, l
         if cupo <= 0:
             return {"saltada": "tope del día", "enviados_hoy": hoy}
         lote = elegibles(cur, cupo)
-        sin_gancho = [a for a in lote if not a.get("gancho")]
+        sin_gancho = [a for a in lote if (a.get("gancho") or {}).get("v") != ventas.GANCHO_V]
         if sin_gancho:
             ctx = ventas._contexto(cur)
             for a in sin_gancho:
@@ -550,24 +567,14 @@ def dar_acceso(tel: str, a: Dict[str, Any]) -> str:
         if primera:
             ventas._evento(cur, tel, "acepto_beta", "Pidió entrar a Fynder", "whatsapp")
         db.conn.commit()
-    _responder_solo(tel, (
-        f"¡Listo{f', {nombre}' if nombre else ''}! 🙌 Con este link creas tu cuenta en Fynder y quedas con el plan "
-        "Cierre gratis hasta el 15 de enero: 30 contactos al mes. Tu celular ya quedó verificado: solo pones tu "
-        "correo y una clave.\n\n"
-        f"{link_registro(tel)}\n\n"
-        f"El link es solo tuyo y sirve por {VIGENCIA_LINK_DIAS} días. Cualquier duda, me escribes por aquí."))
+    _responder_solo(tel, f"¡Listo{f', {nombre}' if nombre else ''}! 🙌 Crea tu cuenta aquí y quedas con el plan "
+                         f"gratis:\n{link_registro(tel)}")
     return "si"
 
 
 def mensaje_bienvenida(nombre: Optional[str]) -> str:
-    return (f"¡Bienvenido a Fynder{f', {nombre}' if nombre else ''}! 🎉 Ya tienes tu cuenta con el plan Cierre "
-            "gratis hasta el 15 de enero: 30 llaves al mes para abrir contactos.\n\n"
-            f"1. Únete al grupo de agentes de Fynder: ahí compartimos datos del mercado y novedades.\n{GRUPO_VIP}\n\n"
-            f"2. Escríbele a Findy lo que busca un cliente tuyo, como se lo dirías a un colega:\n{FRONT}/app/findy\n\n"
-            f"3. El manual, por si quieres verlo todo en 5 minutos:\n{FRONT}/manual\n\n"
-            "¿Usas Claude o ChatGPT? También puedes conectar Fynder ahí: "
-            f"{FRONT}/app/conectar-ia\n\n"
-            "Cualquier duda, me escribes por aquí.")
+    return (f"¡Ya estás en Fynder{f', {nombre}' if nombre else ''}! 🎉 Únete al grupo de agentes:\n{GRUPO_VIP}\n\n"
+            "Y escríbele a Findy qué busca tu cliente. Cualquier duda, me escribes por aquí.")
 
 
 def _bienvenida(tel: str) -> None:
