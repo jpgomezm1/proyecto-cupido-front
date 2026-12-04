@@ -17,17 +17,11 @@ from src.services.db import fetch_all, fetch_one, get_db, scalar
 _LOCK_FYNS = 7104
 TZ = "America/Bogota"
 
-# Producto → costo en Fyns y qué entrega. Encargos, Vitrina e informes se suman
-# cuando existan.
+# Producto → costo en Fyns y qué entrega. El 3-dic-2026 salieron los análisis a fondo, las imágenes
+# para la página y la Vitrina (funciones que se quitaron); el código de cada canje sigue abajo.
 CATALOGO: Dict[str, Dict[str, Any]] = {
     "llave": {"titulo": "1 llave", "costo": 100, "detalle": "Abre un contacto. Queda en tu saldo y no vence."},
     "fotos_5": {"titulo": "5 fotos con IA", "costo": 60, "detalle": "Mejora 5 fotos de tus inmuebles. No vencen."},
-    "analisis_5": {"titulo": "5 análisis de Findy", "costo": 50,
-                   "detalle": "Preguntas a fondo sobre zonas, precios y compradores, con gráficos. No vencen."},
-    "imagenes_5": {"titulo": "5 imágenes con IA para tu página", "costo": 50,
-                   "detalle": "Fondos y fotos para tu página web, creadas con IA. No vencen."},
-    "vitrina": {"titulo": "La Vitrina de esta semana", "costo": 100,
-                "detalle": "Las oportunidades curadas de la semana, con 72 h de exclusividad."},
     "informe": {"titulo": "1 informe de captación", "costo": 60,
                 "detalle": "Precio sugerido, comparables y demanda de la zona, con tu marca, para el propietario."},
     "encargo": {"titulo": "1 encargo de Findy por 30 días", "costo": 120,

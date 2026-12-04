@@ -20,6 +20,7 @@ La Vitrina (migración 058, parte 5): cada lunes, pocas oportunidades curadas.
 """
 
 import json
+import os
 import time
 from datetime import date, timedelta
 from typing import Any, Dict, List, Optional
@@ -34,6 +35,10 @@ MAX_POR_CONTACTO = 3
 DESCUENTO_MIN, DESCUENTO_MAX = 0.20, 0.35
 COMPARABLES_MIN = 8
 PRESUPUESTO_TOP = 500_000_000
+
+# Apagada el 3-dic-2026: 0 visitas en 90 días y nada publicado. El worker ya no arma candidatos;
+# FYNDER_VITRINA=1 la vuelve a prender.
+ACTIVA = os.getenv("FYNDER_VITRINA", "0") == "1"
 
 
 class VitrinaError(Exception):
@@ -95,6 +100,8 @@ def _pedidos_top(cur) -> List[Dict[str, Any]]:
 
 def proponer() -> Dict[str, int]:
     """Agrega a la cola de revisión los candidatos nuevos que cumplen los criterios."""
+    if not ACTIVA:
+        return {"apagada": True}
     nuevos = {"propiedad": 0, "pedido": 0}
     with get_db() as db:
         cur = db.cursor
@@ -144,6 +151,8 @@ def revisar(candidato_id: int, aprobar: bool, admin: Optional[str] = None) -> Di
 
 def publicar_semana(hoy: Optional[date] = None) -> Dict[str, Any]:
     """Pasa a la Vitrina de esta semana los aprobados (los mejores primero). Idempotente por semana."""
+    if not ACTIVA:
+        return {"apagada": True}
     semana = lunes(hoy)
     with get_db() as db:
         cur = db.cursor

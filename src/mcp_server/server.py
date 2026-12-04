@@ -1099,43 +1099,12 @@ def encargar_a_findy(que_buscar: str, para: str) -> Dict[str, Any]:
 def mis_encargos() -> Dict[str, Any]:
     """
     Encargos activos del agente con las mejores opciones que Findy encontró
-    (inmuebles para sus clientes o compradores para sus inmuebles), su cupo y las
-    presentaciones de Findy Conecta que tiene por responder o que pidió.
-    En cada opción, `conecta`=true significa que se puede pedir una presentación
-    ('pedir_presentacion'); si es false, se abre el contacto con 'ver_contacto' o
-    'ver_contacto_pedido' (una llave).
+    (inmuebles para sus clientes o compradores para sus inmuebles) y su cupo.
+    El contacto de cada opción se abre con 'ver_contacto' o 'ver_contacto_pedido'
+    (una llave).
     """
     from src.services import encargos_service as enc
     return enc.listar(current_agent().user_id)
-
-
-@mcp.tool(title="Pedir una presentación (Findy Conecta)", annotations=_escritura())
-def pedir_presentacion(opcion_id: int, mensaje: str = None) -> Dict[str, Any]:
-    """
-    Findy Conecta: pide que Fynder presente al agente con quien tiene la opción
-    (`opcion_id` = el id de una opción de 'mis_encargos' con conecta=true). Si la
-    otra parte acepta, cada uno recibe el contacto del otro y al agente se le
-    descuenta 1 llave (si ya no está disponible, no se cobra). Confirma antes con él.
-    """
-    from src.services import encargos_service as enc
-    try:
-        return enc.pedir_presentacion(current_agent().user_id, opcion_id, mensaje)
-    except enc.EncargoError as e:
-        return {"error": e.codigo, "mensaje": e.mensaje}
-
-
-@mcp.tool(title="Responder una presentación", annotations=_escritura())
-def responder_presentacion(presentacion_id: int, aceptar: bool) -> Dict[str, Any]:
-    """
-    Acepta o rechaza una presentación de Findy Conecta que recibió el agente (de
-    'mis_encargos' → presentaciones.recibidas). Si acepta, ambos reciben el
-    contacto del otro; a él no le cuesta nada.
-    """
-    from src.services import encargos_service as enc
-    try:
-        return enc.responder(current_agent().user_id, presentacion_id, bool(aceptar))
-    except enc.EncargoError as e:
-        return {"error": e.codigo, "mensaje": e.mensaje}
 
 
 @mcp.tool(title="Informe de captación", annotations=_escritura())
@@ -1165,20 +1134,6 @@ def generar_informe_captacion(property_id: str = None, zona: str = None, ciudad:
                                                         "area": area_construida, "habitaciones": habitaciones})
     except marca_service.MarcaError as e:
         return {"error": e.codigo, "mensaje": e.mensaje}
-
-
-@mcp.tool(title="La Vitrina de la semana", annotations=_LECTURA)
-def vitrina() -> Dict[str, Any]:
-    """
-    La Vitrina de Fynder: cada lunes, máximo 8 inmuebles a precio de oportunidad
-    y 8 pedidos top, curados. Los primeros 3 días son exclusivos para sus
-    miembros y cada contacto lo abren máximo 3 agentes. Si el agente no tiene
-    acceso (Cierre o Findy trabaja por ti cada semana; Negocio una al mes) viene
-    `borrosa` con las cifras: puede entrar con 100 Fyns ('canjear_fyns' "vitrina").
-    Abrir un contacto de la Vitrina usa 1 llave (ver_contacto / ver_contacto_pedido).
-    """
-    from src.services import vitrina_service
-    return vitrina_service.ver(current_agent().user_id)
 
 
 @mcp.tool(title="Mis Fyns", annotations=_LECTURA)
