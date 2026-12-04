@@ -63,6 +63,7 @@ from src.api.admin_agentes import admin_agentes_bp
 from src.api.valorador import valorador_bp
 from src.api.indice import indice_bp
 from src.api.admin_ventas import admin_ventas_bp
+from src.api.kapso_webhook import kapso_webhook_bp
 from src.api.admin_instagram import admin_instagram_bp
 import sentry_sdk
 from sentry_sdk.integrations.flask import FlaskIntegration
@@ -240,6 +241,7 @@ app.register_blueprint(admin_agentes_bp)
 app.register_blueprint(valorador_bp)
 app.register_blueprint(indice_bp)
 app.register_blueprint(admin_ventas_bp)
+app.register_blueprint(kapso_webhook_bp)   # público y firmado (HMAC de Kapso)
 app.register_blueprint(admin_instagram_bp)
 app.register_blueprint(constructora_bp)
 

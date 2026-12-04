@@ -73,8 +73,17 @@ def _telefono_en_otra_cuenta(cur, telefono: str, user_id: Optional[int]) -> bool
 
 def registrar(nombre: str, email: str, clave: str, telefono: str, acepta_terminos: bool,
               desde: Optional[str] = None, codigo_acceso: Optional[str] = None,
-              ref: Optional[str] = None) -> Dict[str, Any]:
+              ref: Optional[str] = None, invitacion: Optional[str] = None) -> Dict[str, Any]:
     nombre = " ".join((nombre or "").split())
+    # Link de un toque de la beta (migración 089): el celular sale del token firmado, y como la
+    # persona nos escribió desde él por WhatsApp, queda verificado sin el código de 6 dígitos.
+    tel_invitacion = None
+    if (invitacion or "").strip():
+        from src.services import beta_whatsapp_service as beta
+        tel_invitacion = beta.leer_token(invitacion.strip())
+        if not tel_invitacion:
+            raise RegistroError("vencido", "Tu link de invitación venció. Escríbenos por WhatsApp y te mandamos otro.")
+        telefono = tel_invitacion
     email = (email or "").strip().lower()
     if len(nombre) < 3:
         raise RegistroError("invalido", "Escribe tu nombre completo.", "nombre")
@@ -106,6 +115,14 @@ def registrar(nombre: str, email: str, clave: str, telefono: str, acepta_termino
             RETURNING id
         """, (email, nombre, clave, tel, suscripcion_service.TERMINOS_VERSION))
         user_id = cur.fetchone()["id"]
+        if tel_invitacion:
+            cur.execute("""
+                UPDATE chat_users SET telefono_verificado = TRUE, telefono_verificado_at = NOW() WHERE id = %s
+            """, (user_id,))
+            usuario = fetch_one(cur, """
+                SELECT id, telefono, telefono_verificado, origen, acceso_entregado FROM chat_users WHERE id = %s
+            """, (user_id,))
+            suscripcion_service.asegurar_prueba(cur, usuario)
         # Referidos (migración 077): quién lo invitó. El premio se da al verificar el celular.
         from src.services.referidos_service import quien_invita
         invita = quien_invita(cur, ref)
@@ -118,6 +135,14 @@ def registrar(nombre: str, email: str, clave: str, telefono: str, acepta_termino
                           {"desde": desde if desde in eventos.ORIGENES_REGISTRO else "directo"})
     correo_service.bienvenida(nombre, email)
     res: Dict[str, Any] = {"ok": True, "user_id": user_id, "email": email}
+    if tel_invitacion:
+        eventos.registrar_uno(user_id, "celular_verificado")
+        try:
+            from src.services import beta_whatsapp_service as beta
+            beta.registrado(user_id, tel_invitacion)
+        except Exception as e:  # noqa: BLE001 — la cuenta ya quedó; el embudo no la bloquea
+            print(f"⚠️ Beta WhatsApp al registrar {user_id}: {e}")
+        res["telefono_verificado"] = True
     if (codigo_acceso or "").strip():
         try:
             res["codigo"] = codigos.canjear(user_id, codigo_acceso)

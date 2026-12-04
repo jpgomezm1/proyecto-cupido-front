@@ -1,8 +1,10 @@
 """
 API de registro autogestionado y verificación del celular.
 
-    POST /api/chat/registro {nombre, email, clave, telefono, acepta_terminos}
-         → crea la cuenta (luego el front inicia sesión con /api/chat/login)
+    POST /api/chat/registro {nombre, email, clave, telefono, acepta_terminos, invitacion?}
+         → crea la cuenta (luego el front inicia sesión con /api/chat/login). Con `invitacion`
+           (link de un toque de la beta por WhatsApp) el celular sale del token y queda verificado.
+    GET  /api/chat/invitacion/<token>                (público) → nombre sugerido y celular enmascarado
     POST /api/chat/telefono/codigo {telefono?}      (require_chat_auth)
          → envía un código de 6 dígitos por WhatsApp
     POST /api/chat/telefono/verificar {codigo}      (require_chat_auth)
@@ -45,12 +47,27 @@ def registro():
     try:
         res = svc.registrar(d.get('nombre'), d.get('email'), d.get('clave'), d.get('telefono'),
                             bool(d.get('acepta_terminos')), desde=d.get('desde'),
-                            codigo_acceso=d.get('codigo_acceso'), ref=d.get('ref'))
+                            codigo_acceso=d.get('codigo_acceso'), ref=d.get('ref'),
+                            invitacion=d.get('invitacion'))
         return jsonify({"success": True, "data": res}), 201
     except svc.RegistroError as e:
         return _error(e)
     except Exception as e:
         return _fallo(e, 'registro')
+
+
+@registro_bp.route('/invitacion/<path:token>', methods=['GET'])
+def ver_invitacion(token: str):
+    """Link de un toque de la beta (WhatsApp): nombre sugerido y celular enmascarado (público)."""
+    from src.services import beta_whatsapp_service as beta
+    try:
+        datos = beta.invitacion(token)
+    except Exception as e:
+        return _fallo(e, 'ver_invitacion')
+    if not datos:
+        return jsonify({"success": False, "code": "vencido",
+                        "error": "Tu link de invitación venció. Escríbenos por WhatsApp y te mandamos otro."}), 400
+    return jsonify({"success": True, "data": datos})
 
 
 @registro_bp.route('/codigo-acceso', methods=['POST'])

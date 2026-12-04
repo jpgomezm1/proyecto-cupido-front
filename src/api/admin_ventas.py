@@ -132,3 +132,71 @@ def sembrar():
         return _ok(ventas.sembrar())
     except Exception as e:  # noqa: BLE001
         return _fallo(e, 'sembrar')
+
+
+# ── WhatsApp (Kapso) e invitaciones a la beta (migración 089) ────────────────
+#
+#   GET  /api/admin/ventas/whatsapp/hilos?filtro=todos|sin_leer|respondieron|aceptaron&q=
+#   GET  /api/admin/ventas/whatsapp/hilos/<id>          → mensajes (y lo marca leído)
+#   POST /api/admin/ventas/whatsapp/hilos/<id>/responder {texto}   (solo dentro de las 24 h)
+#   GET  /api/admin/ventas/beta                          → campaña, embudo y la próxima tanda
+#   POST /api/admin/ventas/beta                          {activa?, tope_diario?}
+
+@admin_ventas_bp.route('/whatsapp/hilos', methods=['GET'])
+def wa_hilos():
+    from src.services import whatsapp_inbox_service as inbox
+    try:
+        return _ok(inbox.listar_hilos(filtro=request.args.get('filtro') or 'todos',
+                                      q=(request.args.get('q') or '').strip()[:60] or None,
+                                      limite=_int('limite', 150, 300) or 150))
+    except Exception as e:  # noqa: BLE001
+        return _fallo(e, 'wa_hilos')
+
+
+@admin_ventas_bp.route('/whatsapp/hilos/<int:hid>', methods=['GET'])
+def wa_hilo(hid: int):
+    from src.services import whatsapp_inbox_service as inbox
+    try:
+        d = inbox.detalle(hid)
+        if not d:
+            return jsonify({"success": False, "error": "No existe esa conversación."}), 404
+        return _ok(d)
+    except Exception as e:  # noqa: BLE001
+        return _fallo(e, 'wa_hilo')
+
+
+@admin_ventas_bp.route('/whatsapp/hilos/<int:hid>/responder', methods=['POST'])
+def wa_responder(hid: int):
+    from src.services import whatsapp_inbox_service as inbox
+    body = request.get_json(silent=True) or {}
+    try:
+        return _ok(inbox.responder(hid, str(body.get('texto') or '')[:4000], admin=_admin()))
+    except ValueError as e:
+        return jsonify({"success": False, "error": str(e)}), 400
+    except Exception as e:  # noqa: BLE001
+        return _fallo(e, 'wa_responder')
+
+
+@admin_ventas_bp.route('/beta', methods=['GET'])
+def beta_estado():
+    from src.services import beta_whatsapp_service as beta
+    from src.services import whatsapp_inbox_service as inbox
+    try:
+        return _ok({"campana": beta.campana(), "metricas": inbox.metricas(_int('dias', 30, 120) or 30),
+                    "proxima": beta.proxima_tanda(5)})
+    except Exception as e:  # noqa: BLE001
+        return _fallo(e, 'beta_estado')
+
+
+@admin_ventas_bp.route('/beta', methods=['POST'])
+def beta_configurar():
+    from src.services import beta_whatsapp_service as beta
+    body = request.get_json(silent=True) or {}
+    try:
+        return _ok(beta.configurar(activa=body.get('activa') if 'activa' in body else None,
+                                   tope_diario=body.get('tope_diario') if 'tope_diario' in body else None,
+                                   admin=_admin()))
+    except ValueError as e:
+        return jsonify({"success": False, "error": str(e)}), 400
+    except Exception as e:  # noqa: BLE001
+        return _fallo(e, 'beta_configurar')

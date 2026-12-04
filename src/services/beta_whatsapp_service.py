@@ -1,0 +1,482 @@
+"""
+Invitaciones a la beta por WhatsApp (Kapso), migración 089.
+
+El worker llama `tanda()` a las :00 y :30. Reglas:
+  - Horario de Bogotá: lunes a viernes de 8 a. m. a 6 p. m.; sábado de 8 a. m. a 12 m.; domingo nada.
+  - Tope diario (beta_campana.tope_diario, 50 por defecto), repartido entre los turnos que quedan
+    del día para que no salgan todos de golpe.
+  - Solo con la campaña activa (interruptor en Admin › Ventas) y la plantilla configurada.
+  - A cada agente le sale UNA invitación en la vida (invitacion_at); los que ya tienen cuenta,
+    los cerrados y los excluidos no salen.
+
+La plantilla (FYNDER_BETA_PLANTILLA, aprobada por Meta) lleva dos variables: {{1}} el primer nombre
+y {{2}} el gancho con los datos del propio agente (sin contactos de nadie). Sus dos botones son
+«Quiero mi acceso» y «No, gracias».
+
+Cuando responde (`al_recibir`):
+  - «Quiero mi acceso» / «sí» → le llega solo el link de registro de un toque: su celular queda
+    verificado, porque nos escribió desde él. Plan: la prueba normal (NO Fundador).
+  - «No, gracias» / «no» / «stop» → 'excluido', confirmación y no se le vuelve a escribir.
+  - Otra cosa → queda en el inbox sin leer para que una persona conteste.
+"""
+
+import base64
+import hashlib
+import hmac
+import math
+import os
+import time
+import re
+import unicodedata
+from datetime import datetime, timedelta, timezone
+from typing import Any, Dict, List, Optional
+from urllib.parse import quote
+
+from src.services import kapso_service as kapso
+from src.services import ventas_service as ventas
+from src.services import whatsapp_inbox_service as inbox
+from src.services.db import fetch_all, fetch_one, get_db, scalar
+
+TZ = timezone(timedelta(hours=-5), "America/Bogota")   # Colombia no tiene horario de verano
+# (hora de inicio, hora de fin) por día de la semana; lunes = 0. Domingo no está: no se manda.
+HORARIO = {0: (8, 18), 1: (8, 18), 2: (8, 18), 3: (8, 18), 4: (8, 18), 5: (8, 12)}
+VIGENCIA_LINK_DIAS = 14
+FALLOS_SEGUIDOS_MAX = 3          # tres envíos rechazados seguidos: para la tanda (algo anda mal)
+FIRMA = os.getenv("FYNDER_BETA_FIRMA", "Juan Pablo")
+FRONT = os.getenv("FYNDER_FRONTEND_URL", "https://getfynder.com").rstrip("/")
+
+BOTON_SI = "Quiero mi acceso"
+BOTON_NO = "No, gracias"
+
+
+def _plantilla() -> Optional[str]:
+    return os.getenv("FYNDER_BETA_PLANTILLA") or None
+
+
+def _idioma() -> str:
+    return os.getenv("FYNDER_BETA_PLANTILLA_IDIOMA", "es_CO")
+
+
+# ── la campaña ───────────────────────────────────────────────────────────────
+
+def campana() -> Dict[str, Any]:
+    with get_db() as db:
+        c = fetch_one(db.cursor, "SELECT activa, tope_diario, actualizado_por, actualizado_at FROM beta_campana WHERE id = 1")
+    c = dict(c or {"activa": False, "tope_diario": 50})
+    c["actualizado_at"] = inbox._iso(c.get("actualizado_at"))
+    c["plantilla"] = _plantilla()
+    c["kapso"] = kapso.configurado()
+    c["horario"] = "L-V 8 a. m.–6 p. m. · sábado 8 a. m.–12 m. · domingo no"
+    c["en_horario"] = turnos_restantes(datetime.now(TZ)) > 0
+    return c
+
+
+def configurar(activa: Optional[bool] = None, tope_diario: Optional[int] = None, admin: Optional[str] = None) -> Dict[str, Any]:
+    sets, params = [], []
+    if activa is not None:
+        if activa and not (kapso.configurado() and _plantilla()):
+            raise ValueError("Falta configurar Kapso (KAPSO_API_KEY, KAPSO_PHONE_NUMBER_ID) o la plantilla "
+                             "(FYNDER_BETA_PLANTILLA) en Heroku.")
+        sets.append("activa = %s"); params.append(bool(activa))
+    if tope_diario is not None:
+        t = int(tope_diario)
+        if not 0 <= t <= 500:
+            raise ValueError("El tope diario va de 0 a 500.")
+        sets.append("tope_diario = %s"); params.append(t)
+    if sets:
+        with get_db() as db:
+            db.cursor.execute(f"UPDATE beta_campana SET {', '.join(sets)}, actualizado_por = %s, actualizado_at = NOW() "
+                              f"WHERE id = 1", (*params, admin))
+            db.conn.commit()
+    return campana()
+
+
+def turnos_restantes(ahora: datetime) -> int:
+    """Turnos del worker (:00 y :30) que quedan hoy dentro del horario, contando el actual."""
+    rango = HORARIO.get(ahora.weekday())
+    if not rango:
+        return 0
+    ini, fin = rango
+    inicio = ahora.replace(hour=ini, minute=0, second=0, microsecond=0)
+    final = ahora.replace(hour=fin, minute=0, second=0, microsecond=0)
+    if ahora >= final:
+        return 0
+    desde = max(ahora, inicio)
+    # turnos de :00 y :30 en [desde, final): el actual cuenta si estamos dentro del horario
+    minutos = (final - desde).total_seconds() / 60
+    return max(1, math.ceil(minutos / 30)) if ahora >= inicio else 0
+
+
+def enviados_hoy(cur) -> int:
+    return scalar(cur, f"SELECT COUNT(*) FROM wa_mensajes WHERE origen = 'campana' AND ocurrido_at >= {inbox._HOY_BOGOTA}") or 0
+
+
+# ── el mensaje ───────────────────────────────────────────────────────────────
+
+def _limpio(s: str) -> str:
+    """Meta rechaza variables con saltos de línea, tabs o más de 4 espacios seguidos."""
+    return re.sub(r"\s+", " ", s or "").strip()
+
+
+def frase_gancho(a: Dict[str, Any]) -> str:
+    g = a.get("gancho") or {"tipo": "general"}
+    if a.get("fuente") == "hernan":
+        return "Hernán te contó de lo que estamos haciendo con los inmuebles y los pedidos que circulan entre agentes."
+    if g.get("tipo") == "inmueble" and g.get("n"):
+        que = f"tu {g.get('tipo_inmueble') or 'inmueble'}" + (f" en {g['zona']}" if g.get("zona") else "")
+        precio = ventas._millones(g.get("precio"))
+        return f"Vi {que}{f' de {precio}' if precio else ''}: hay {g['n']} compradores en Fynder buscando algo así."
+    if g.get("tipo") == "pedido" and g.get("n"):
+        return (f"Vi que buscas {g['busca']} para un cliente: en las últimas dos semanas entraron "
+                f"{g['n']} inmuebles que encajan.")
+    if g.get("tipo") == "inventario" and g.get("n"):
+        return f"Vi que tienes {g['n']} inmuebles publicados y creo que Fynder te puede ayudar a moverlos."
+    return "Te vi activo con inmuebles en Medellín y creo que Fynder te puede servir."
+
+
+def parametros(a: Dict[str, Any]) -> List[str]:
+    return [_limpio(ventas._primer_nombre(a.get("nombre")) or "colega"), _limpio(frase_gancho(a))]
+
+
+def vista_previa(a: Dict[str, Any]) -> str:
+    """El texto como le llega al agente (para el inbox y el admin). Debe calcar la plantilla de Meta."""
+    nombre, gancho = parametros(a)
+    return texto_plantilla().replace("{{1}}", nombre).replace("{{2}}", gancho)
+
+
+def texto_plantilla() -> str:
+    return (f"Hola {{{{1}}}}, soy {FIRMA}, de Fynder. {{{{2}}}}\n\n"
+            "Estamos abriendo la beta privada de Fynder para agentes inmobiliarios: Findy te busca inmuebles en "
+            "toda la red y te avisa quién está buscando lo que tú tienes. Durante la beta es gratis.\n\n"
+            "¿Te doy acceso? Si prefieres que no te escriba, toca «No, gracias».")
+
+
+def definicion_plantilla(nombre: str) -> Dict[str, Any]:
+    """Lo que se le manda a Meta para crear la plantilla (scripts/beta_whatsapp.py --crear-plantilla)."""
+    return {
+        "name": nombre, "language": _idioma(), "category": "MARKETING",
+        "components": [
+            {"type": "BODY", "text": texto_plantilla(),
+             "example": {"body_text": [["Carlos", "Vi tu apartamento en Laureles de $620 millones: hay 14 "
+                                                  "compradores en Fynder buscando algo así."]]}},
+            {"type": "BUTTONS", "buttons": [{"type": "QUICK_REPLY", "text": BOTON_SI},
+                                            {"type": "QUICK_REPLY", "text": BOTON_NO}]},
+        ],
+    }
+
+
+# ── el link de registro de un toque ──────────────────────────────────────────
+
+def _firma(datos: str) -> str:
+    secreto = os.getenv("JWT_SECRET")
+    if not secreto:
+        raise RuntimeError("Falta JWT_SECRET")
+    mac = hmac.new(f"fynder-beta-invitacion:{secreto}".encode(), datos.encode(), hashlib.sha256).digest()
+    return base64.urlsafe_b64encode(mac[:18]).decode().rstrip("=")
+
+
+def token_para(tel: str) -> str:
+    """`<celular>.<vence en epoch base36>.<firma>`: corto, para que el link quepa bien en WhatsApp."""
+    vence = int(time.time()) + VIGENCIA_LINK_DIAS * 86400
+    datos = f"{_base36(int(tel))}.{_base36(vence)}"   # el celular no queda en claro en la analítica
+    return f"{datos}.{_firma(datos)}"
+
+
+def _base36(n: int) -> str:
+    dig = "0123456789abcdefghijklmnopqrstuvwxyz"
+    s = ""
+    while n:
+        n, r = divmod(n, 36)
+        s = dig[r] + s
+    return s or "0"
+
+
+def leer_token(token: str) -> Optional[str]:
+    """El celular (10 dígitos) del token, o None si es falso o venció."""
+    partes = (token or "").strip().split(".")
+    if len(partes) != 3:
+        return None
+    tel, vence, firma = partes
+    if not hmac.compare_digest(_firma(f"{tel}.{vence}"), firma):
+        return None
+    try:
+        if int(vence, 36) < time.time():
+            return None
+    except ValueError:
+        return None
+    try:
+        return inbox._tel10(str(int(tel, 36)))
+    except ValueError:
+        return None
+
+
+def link_registro(tel: str) -> str:
+    return (f"{FRONT}/registro?inv={quote(token_para(tel))}&desde=whatsapp"
+            "&utm_source=whatsapp&utm_medium=ventas&utm_campaign=beta")
+
+
+def invitacion(token: str) -> Optional[Dict[str, Any]]:
+    """Lo que necesita la pantalla de registro: nombre sugerido y el celular enmascarado."""
+    tel = leer_token(token)
+    if not tel:
+        return None
+    with get_db() as db:
+        cur = db.cursor
+        a = fetch_one(cur, "SELECT nombre FROM ventas_agentes WHERE telefono_10 = %s", (tel,))
+        h = fetch_one(cur, "SELECT nombre_perfil FROM wa_hilos WHERE telefono_10 = %s", (tel,))
+        cuenta = scalar(cur, """
+            SELECT 1 FROM chat_users WHERE RIGHT(REGEXP_REPLACE(COALESCE(telefono, ''), '[^0-9]', '', 'g'), 10) = %s
+               AND telefono_verificado
+        """, (tel,))
+    nombre = (h or {}).get("nombre_perfil") or (a or {}).get("nombre") or ""
+    if nombre and not ventas._primer_nombre(nombre):
+        nombre = ""   # «Inmobiliaria XYZ» no es un nombre de persona
+    return {"nombre": nombre.strip()[:60], "celular": f"{tel[:3]} ••• {tel[-4:]}", "ya_tiene_cuenta": bool(cuenta)}
+
+
+def registrado(user_id: int, tel: str) -> None:
+    """Lo llama registro_service al crear la cuenta con el link."""
+    with get_db() as db:
+        cur = db.cursor
+        cur.execute("""
+            UPDATE ventas_agentes SET registrado_at = COALESCE(registrado_at, NOW()), user_id = %s,
+                   ultimo_contacto_at = NOW(), actualizado_at = NOW()
+            WHERE telefono_10 = %s
+        """, (user_id, tel))
+        if cur.rowcount:
+            ventas._evento(cur, tel, "registrado", "Creó su cuenta con el link de la beta", "whatsapp")
+        db.conn.commit()
+
+
+# ── la tanda ─────────────────────────────────────────────────────────────────
+
+def elegibles(cur, limite: int) -> List[Dict[str, Any]]:
+    return fetch_all(cur, """
+        SELECT v.* FROM ventas_agentes v
+        WHERE v.estado = 'pendiente' AND v.invitacion_at IS NULL AND v.user_id IS NULL
+          AND NOT EXISTS (SELECT 1 FROM wa_hilos h WHERE h.telefono_10 = v.telefono_10
+                            AND h.ultimo_saliente_at IS NOT NULL)
+        ORDER BY v.prioridad DESC, v.ultima_actividad DESC NULLS LAST
+        LIMIT %s
+    """, (limite,))
+
+
+def tanda(ahora: Optional[datetime] = None, forzar_cupo: Optional[int] = None, log=print) -> Dict[str, Any]:
+    ahora = ahora or datetime.now(TZ)
+    c = campana()
+    if not c["activa"] and forzar_cupo is None:
+        return {"saltada": "campaña apagada"}
+    if not (c["kapso"] and c["plantilla"]):
+        return {"saltada": "falta configurar Kapso o la plantilla"}
+    turnos = turnos_restantes(ahora)
+    if not turnos and forzar_cupo is None:
+        return {"saltada": "fuera de horario"}
+    aprobada = plantilla_aprobada()
+    if aprobada is False:
+        return {"saltada": "la plantilla no está aprobada por Meta"}
+
+    with get_db() as db:
+        cur = db.cursor
+        hoy = enviados_hoy(cur)
+        if forzar_cupo is not None:
+            cupo = forzar_cupo
+        else:
+            cupo = max(0, math.ceil((c["tope_diario"] - hoy) / turnos))
+        if cupo <= 0:
+            return {"saltada": "tope del día", "enviados_hoy": hoy}
+        lote = elegibles(cur, cupo)
+        sin_gancho = [a for a in lote if not a.get("gancho")]
+        if sin_gancho:
+            ctx = ventas._contexto(cur)
+            for a in sin_gancho:
+                a["gancho"] = ventas.calcular_gancho(cur, a["telefono_10"], ctx)
+            db.conn.commit()
+
+    enviados = fallidos = seguidos = 0
+    for a in lote:
+        ok = invitar(a)
+        if ok:
+            enviados += 1; seguidos = 0
+        else:
+            fallidos += 1; seguidos += 1
+            if seguidos >= FALLOS_SEGUIDOS_MAX:
+                log(f"[BETA] {seguidos} fallos seguidos: paro la tanda")
+                break
+    return {"enviados": enviados, "fallidos": fallidos, "cupo": cupo, "enviados_hoy": hoy + enviados}
+
+
+def plantilla_aprobada() -> Optional[bool]:
+    """True/False según Meta; None si no se pudo consultar (no frena la tanda por un tropiezo de red)."""
+    try:
+        for p in kapso.plantillas():
+            if p.get("name") == _plantilla() and p.get("language") == _idioma():
+                return p.get("status") == "APPROVED"
+        return False
+    except kapso.KapsoError:
+        return None
+
+
+def invitar(a: Dict[str, Any]) -> bool:
+    """Una invitación. Marca invitacion_at pase lo que pase, para no escribirle dos veces a nadie."""
+    tel, plantilla = a["telefono_10"], _plantilla()
+    params = parametros(a)
+    texto = vista_previa(a)
+    with get_db() as db:
+        cur = db.cursor
+        # Bloqueo: si otra tanda ya lo tomó, no sale dos veces.
+        cur.execute("""
+            UPDATE ventas_agentes SET invitacion_at = NOW() WHERE telefono_10 = %s AND invitacion_at IS NULL
+        """, (tel,))
+        if not cur.rowcount:
+            db.conn.commit()
+            return False
+        mid = inbox.registrar_saliente(cur, tel, texto, tipo="template", plantilla=plantilla, origen="campana",
+                                       por="tanda")
+        db.conn.commit()
+    try:
+        wamid = kapso.enviar_plantilla(tel, plantilla, _idioma(), params, referencia=f"fynder:{mid}")
+    except kapso.KapsoError as e:
+        with get_db() as db:
+            cur = db.cursor
+            inbox.marcar_fallido(cur, mid, {"code": e.codigo, "message": e.mensaje}, ambiguo=e.ambiguo)
+            ventas._evento(cur, tel, "invitacion_fallida", e.mensaje[:300], "tanda")
+            if not e.ambiguo:
+                # Rechazo inmediato = problema nuestro (plantilla, llave, parámetros), no del agente:
+                # vuelve a la fila para la próxima tanda. Lo del destinatario llega después por webhook.
+                cur.execute("UPDATE ventas_agentes SET invitacion_at = NULL WHERE telefono_10 = %s", (tel,))
+            db.conn.commit()
+        return e.ambiguo   # ambiguo: pudo salir, no cuenta como fallo seguido
+    with get_db() as db:
+        cur = db.cursor
+        inbox.marcar_enviado(cur, mid, wamid)
+        cur.execute("""
+            UPDATE ventas_agentes SET estado = CASE WHEN estado = 'pendiente' THEN 'enviado' ELSE estado END,
+                   enviado_at = COALESCE(enviado_at, NOW()), ultimo_contacto_at = NOW(), actualizado_at = NOW()
+            WHERE telefono_10 = %s
+        """, (tel,))
+        ventas._evento(cur, tel, "mensaje_enviado", texto[:1000], "tanda")
+        db.conn.commit()
+    return True
+
+
+def al_fallar(wamid: str, error: Dict[str, Any]) -> None:
+    """Meta rechazó la entrega (número sin WhatsApp, etc.): queda en el historial del agente."""
+    with get_db() as db:
+        cur = db.cursor
+        h = fetch_one(cur, """
+            SELECT h.telefono_10 FROM wa_mensajes m JOIN wa_hilos h ON h.id = m.hilo_id WHERE m.wamid = %s
+        """, (wamid,))
+        if h:
+            ventas._evento(cur, h["telefono_10"], "invitacion_fallida",
+                           f"{error.get('code') or ''} {error.get('title') or error.get('message') or ''}".strip()[:300],
+                           "whatsapp")
+        db.conn.commit()
+
+
+# ── respuestas ───────────────────────────────────────────────────────────────
+
+def _plano(t: str) -> str:
+    t = unicodedata.normalize("NFKD", (t or "").lower())
+    return re.sub(r"[^a-z0-9 ]", " ", "".join(c for c in t if not unicodedata.combining(c))).strip()
+
+
+# Palabras sueltas que solo cuentan como «sí» si son todo el mensaje («ok gracias» suele ser un no amable).
+_SI_EXACTO = {"si", "sii", "siii", "ok", "okay", "listo", "va", "bueno", "perfecto", "obvio", "dale", "claro",
+              "de una", "hagale", "por favor", "si por favor", "si claro", "claro que si", "si senor"}
+_SI = re.compile(r"^(quiero|si me interesa|me interesa|si quiero|si dale|si claro|claro que si|dale|de una|hagale)")
+_NO = re.compile(r"^(no gracias|no me interesa|no me escribas|no mas|no|stop|basta|baja|cancelar|"
+                 r"no estoy interesad[oa]|no quiero)\b")
+
+
+def clasificar(tipo: str, texto: str) -> str:
+    """'si', 'no' u 'otro'. Los botones mandan su texto exacto."""
+    t = _plano(texto)
+    if t == _plano(BOTON_SI):
+        return "si"
+    if t == _plano(BOTON_NO):
+        return "no"
+    if len(t) > 60:          # un mensaje largo lo lee una persona
+        return "otro"
+    if _NO.match(t) and not t.startswith(("no se", "no tengo cuenta")):
+        return "no"
+    if t in _SI_EXACTO or _SI.match(t):
+        return "si"
+    return "otro"
+
+
+def _responder_solo(tel: str, texto: str) -> None:
+    with get_db() as db:
+        mid = inbox.registrar_saliente(db.cursor, tel, texto, origen="auto", por="fynder")
+        db.conn.commit()
+    try:
+        wamid = kapso.enviar_texto(tel, texto, referencia=f"fynder:{mid}")
+    except kapso.KapsoError as e:
+        with get_db() as db:
+            inbox.marcar_fallido(db.cursor, mid, {"code": e.codigo, "message": e.mensaje}, ambiguo=e.ambiguo)
+            db.conn.commit()
+        return
+    with get_db() as db:
+        inbox.marcar_enviado(db.cursor, mid, wamid)
+        db.conn.commit()
+
+
+def al_recibir(tel: str, tipo: str, texto: str) -> str:
+    """Respuesta de alguien de la lista. Solo contesta solo a los que invitamos."""
+    with get_db() as db:
+        cur = db.cursor
+        a = fetch_one(cur, "SELECT * FROM ventas_agentes WHERE telefono_10 = %s FOR UPDATE", (tel,))
+        if not a or not a.get("invitacion_at"):
+            db.conn.commit()
+            return "entrante"
+        if a["estado"] in ("enviado", "pendiente"):
+            cur.execute("UPDATE ventas_agentes SET estado = 'respondio', ultimo_contacto_at = NOW(), "
+                        "actualizado_at = NOW() WHERE telefono_10 = %s", (tel,))
+            ventas._evento(cur, tel, "estado", f"{a['estado']} → respondio", "whatsapp")
+        db.conn.commit()
+
+    decision = clasificar(tipo, texto)
+    nombre = ventas._primer_nombre(a.get("nombre"))
+    if decision == "no":
+        excluir(tel, f"Respondió: {texto[:80]}")
+        _responder_solo(tel, "Listo, no te vuelvo a escribir. ¡Muchos éxitos con tus negocios! 🙌")
+        return "no"
+    if decision == "si":
+        if a.get("registrado_at") or a.get("user_id"):
+            _responder_solo(tel, f"¡Ya tienes tu cuenta! Entra aquí con tu correo y tu clave: {FRONT}/entrar")
+            return "ya_tiene_cuenta"
+        primera = a.get("acepto_at") is None
+        with get_db() as db:
+            cur = db.cursor
+            cur.execute("UPDATE ventas_agentes SET acepto_at = COALESCE(acepto_at, NOW()), actualizado_at = NOW() "
+                        "WHERE telefono_10 = %s", (tel,))
+            if primera:
+                ventas._evento(cur, tel, "acepto_beta", "Tocó «Quiero mi acceso»", "whatsapp")
+            db.conn.commit()
+        _responder_solo(tel, (
+            f"¡Listo{f', {nombre}' if nombre else ''}! 🙌 Aquí está tu acceso a la beta de Fynder. Tu celular ya "
+            "quedó verificado: solo pones tu correo y una clave, y entras.\n\n"
+            f"{link_registro(tel)}\n\n"
+            f"El link es solo tuyo y sirve por {VIGENCIA_LINK_DIAS} días. Cualquier duda, me escribes por aquí."))
+        return "si"
+    return "otro"
+
+
+def excluir(tel: str, motivo: str) -> None:
+    with get_db() as db:
+        cur = db.cursor
+        cur.execute("""
+            INSERT INTO ventas_agentes (telefono_10, estado, notas) VALUES (%s, 'excluido', %s)
+            ON CONFLICT (telefono_10) DO UPDATE SET estado = 'excluido',
+                notas = COALESCE(ventas_agentes.notas || E'\n', '') || EXCLUDED.notas,
+                ultimo_contacto_at = NOW(), actualizado_at = NOW()
+        """, (tel, motivo[:200]))
+        ventas._evento(cur, tel, "estado", f"→ excluido ({motivo[:120]})", "whatsapp")
+        db.conn.commit()
+
+
+def proxima_tanda(limite: int = 10) -> List[Dict[str, Any]]:
+    """Los siguientes de la fila con el mensaje que les va a llegar (vista previa en el admin)."""
+    with get_db() as db:
+        filas = elegibles(db.cursor, limite)
+    return [{"telefono_10": a["telefono_10"], "nombre": a.get("nombre"), "inmobiliaria": a.get("inmobiliaria"),
+             "inmuebles_activos": a.get("inmuebles_activos"), "mensaje": vista_previa(a)} for a in filas]

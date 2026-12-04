@@ -292,6 +292,26 @@ if __name__ == '__main__':
         sched_pagos.start()
         print("[WORKER] Conciliación de pagos programada (:00 y :30)")
 
+    # Invitaciones a la beta por WhatsApp (Kapso, migración 089): tandas a las :00 y :30 dentro del
+    # horario de la campaña (L-V 8-18, sábado 8-12, domingo nada). El interruptor y el tope diario
+    # viven en Admin › Ventas; BETA_WHATSAPP_ENABLED=false lo apaga del todo.
+    if os.getenv('BETA_WHATSAPP_ENABLED', 'true').lower() == 'true':
+        from apscheduler.schedulers.background import BackgroundScheduler
+
+        def _beta_whatsapp():
+            try:
+                from src.services import beta_whatsapp_service
+                r = beta_whatsapp_service.tanda()
+                if not r.get("saltada") or r.get("saltada") == "tope del día":
+                    print(f"[BETA] {r}")
+            except Exception as e:  # noqa: BLE001 — nunca tumbar el worker (sin la migración 089 tampoco)
+                _reportar("BETA", e)
+
+        sched_beta = BackgroundScheduler()
+        sched_beta.add_job(_beta_whatsapp, **turno(hora="8-17"), id='beta_whatsapp', max_instances=1, coalesce=True)
+        sched_beta.start()
+        print("[WORKER] Invitaciones a la beta por WhatsApp programadas (:00 y :30, 8-17 h)")
+
     # Instagram de Fynder: Buffer → instagram_posts → correos, a las 7 a. m. y 7 p. m. de Bogotá
     # (12:00 y 00:00 UTC). Buffer limita las llamadas diarias a su API: no lo subas de frecuencia.
     if os.getenv('INSTAGRAM_SYNC_ENABLED', 'true').lower() == 'true':
