@@ -760,6 +760,7 @@ def prospectos(etapa: Optional[str] = None, q: Optional[str] = None, limite: int
         cur = db.cursor
         filas = fetch_all(cur, base + f"""
             SELECT telefono_10, nombre, inmobiliaria, fuente, estado, prioridad, etapa, gancho->>'tipo' AS gancho,
+                   inmuebles_activos, pedidos_90d, ultima_actividad, notas, creado_at,
                    invitacion_at, acepto_at, registrado_at, reintentos, reintentar_despues, hilo_id,
                    envio_estado, envio_error->>'code' AS error_codigo, envio_error->>'message' AS error_mensaje,
                    envio_at, respondio_at, user_id
@@ -771,7 +772,8 @@ def prospectos(etapa: Optional[str] = None, q: Optional[str] = None, limite: int
         total = scalar(cur, base + f"SELECT COUNT(*) FROM t WHERE {' AND '.join(cond)}", params) or 0
         conteo = {r["etapa"]: r["n"] for r in fetch_all(cur, base + "SELECT etapa, COUNT(*) AS n FROM t GROUP BY 1")}
     for f in filas:
-        for k in ("invitacion_at", "acepto_at", "registrado_at", "reintentar_despues", "envio_at", "respondio_at"):
+        for k in ("invitacion_at", "acepto_at", "registrado_at", "reintentar_despues", "envio_at", "respondio_at",
+                  "ultima_actividad", "creado_at"):
             f[k] = inbox._iso(f.get(k))
     return {"prospectos": filas, "total": total,
             "etapas": [{"k": k, "nombre": n, "n": conteo.get(k, 0)} for k, n, _c in ETAPAS],

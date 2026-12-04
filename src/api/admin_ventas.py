@@ -165,7 +165,7 @@ def wa_prospectos():
     try:
         return _ok(beta.prospectos(etapa=request.args.get('etapa') or None,
                                    q=(request.args.get('q') or '').strip()[:60] or None,
-                                   limite=_int('limite', 50, 200) or 50, offset=_int('offset', 0, 100000)))
+                                   limite=_int('limite', 50, 5000) or 50, offset=_int('offset', 0, 100000)))
     except Exception as e:  # noqa: BLE001
         return _fallo(e, 'wa_prospectos')
 
