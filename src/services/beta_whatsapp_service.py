@@ -44,6 +44,14 @@ from src.services.db import fetch_all, fetch_one, get_db, scalar
 TZ = timezone(timedelta(hours=-5), "America/Bogota")   # Colombia no tiene horario de verano
 # (hora de inicio, hora de fin) por día de la semana; lunes = 0. Domingo no está: no se manda.
 HORARIO = {0: (8, 18), 1: (8, 18), 2: (8, 18), 3: (8, 18), 4: (8, 18), 5: (8, 12)}
+# Subida gradual (dic-2026): el límite de Meta de la línea es TIER_2K (2.000 personas en 24 h, compartido con
+# las otras líneas del portafolio de irrelevant), pero son mensajes en frío: si mucha gente bloquea o reporta,
+# Meta baja la calidad y frena el número. Por eso: 100, 200 y 300 los tres primeros días con envíos, y después
+# el tope que se ponga en el admin. Nunca más de LIMITE_USO del límite de Meta (deja aire a las otras líneas).
+RAMPA = (100, 200, 300)
+LIMITE_USO = 0.4
+LIMITES_META = {"TIER_250": 250, "TIER_1K": 1000, "TIER_2K": 2000, "TIER_10K": 10000, "TIER_100K": 100000}
+CALIDAD_MALA = {"YELLOW", "RED"}   # con esto la campaña se apaga sola y avisa por correo
 FALLOS_SEGUIDOS_MAX = 3          # tres envíos rechazados seguidos: para la tanda (algo anda mal)
 # Meta frena plantillas de marketing a quien ya recibió muchas (131049) o por calidad (131050 no: ese es
 # «el usuario dejó de aceptar marketing»). El agente vuelve a la fila a los REINTENTO_DIAS días.
@@ -89,6 +97,8 @@ def campana() -> Dict[str, Any]:
     c["kapso"] = kapso.configurado()
     c["horario"] = "L-V 8 a. m.–6 p. m. · sábado 8 a. m.–12 m. · domingo no"
     c["en_horario"] = turnos_restantes(datetime.now(TZ)) > 0
+    with get_db() as db:
+        c.update(tope_hoy(db.cursor, int(c.get("tope_diario") or 0)))
     return c
 
 
@@ -126,6 +136,40 @@ def turnos_restantes(ahora: datetime) -> int:
     # turnos de :00 y :30 en [desde, final): el actual cuenta si estamos dentro del horario
     minutos = (final - desde).total_seconds() / 60
     return max(1, math.ceil(minutos / 30)) if ahora >= inicio else 0
+
+
+def dias_con_envio(cur) -> int:
+    """Días anteriores a hoy en que salieron invitaciones de la campaña (para la subida gradual)."""
+    return scalar(cur, f"""
+        SELECT COUNT(DISTINCT (ocurrido_at AT TIME ZONE 'America/Bogota')::date) FROM wa_mensajes
+        WHERE origen = 'campana' AND ocurrido_at < {inbox._HOY_BOGOTA}
+    """) or 0
+
+
+def tope_hoy(cur, tope_diario: int, limite_meta: Optional[str] = None) -> Dict[str, Any]:
+    d = dias_con_envio(cur)
+    tope, motivo = tope_diario, "el tope que pusiste"
+    if d < len(RAMPA) and RAMPA[d] < tope:
+        tope, motivo = RAMPA[d], f"subida gradual, día {d + 1} de {len(RAMPA)}"
+    techo = int(LIMITES_META.get(limite_meta or "", 0) * LIMITE_USO)
+    if techo and techo < tope:
+        tope, motivo = techo, f"límite de Meta de la línea ({limite_meta})"
+    return {"tope_hoy": tope, "motivo": motivo, "dias_con_envio": d}
+
+
+def _apagar_por_calidad(calidad: str, log=print) -> None:
+    configurar(activa=False, admin=f"automático: calidad {calidad} en Meta")
+    log(f"[BETA] calidad {calidad}: campaña apagada")
+    try:
+        from src.services import correo_service as correo
+        txt = (f"Meta bajó la calidad de la línea de WhatsApp de las invitaciones a {calidad}. "
+               "La campaña se apagó sola para no perder el número. Revisa el inbox (bloqueos, reportes, "
+               "respuestas molestas) y vuelve a prenderla en Admin › Ventas › WhatsApp con un tope más bajo.")
+        for para in correo.avisos_registro():
+            correo.enviar(para, f"⚠️ Campaña de WhatsApp apagada: calidad {calidad}", f"<p>{txt}</p>", txt,
+                          "beta-calidad", esperar=True)
+    except Exception as e:  # noqa: BLE001
+        log(f"[BETA] no se pudo avisar por correo: {e}")
 
 
 def enviados_hoy(cur) -> int:
@@ -361,6 +405,13 @@ def tanda(ahora: Optional[datetime] = None, forzar_cupo: Optional[int] = None, l
     aprobada = plantilla_aprobada()
     if aprobada is False:
         return {"saltada": "la plantilla no está aprobada por Meta"}
+    try:
+        linea = kapso.estado_linea()
+    except kapso.KapsoError:
+        linea = {}
+    if linea.get("calidad") in CALIDAD_MALA:
+        _apagar_por_calidad(linea["calidad"], log)
+        return {"saltada": f"calidad {linea['calidad']} en Meta: campaña apagada"}
 
     with get_db() as db:
         cur = db.cursor
@@ -368,7 +419,8 @@ def tanda(ahora: Optional[datetime] = None, forzar_cupo: Optional[int] = None, l
         if forzar_cupo is not None:
             cupo = forzar_cupo
         else:
-            cupo = max(0, math.ceil((c["tope_diario"] - hoy) / turnos))
+            tope = tope_hoy(cur, c["tope_diario"], linea.get("limite"))["tope_hoy"]
+            cupo = max(0, math.ceil((tope - hoy) / turnos))
         if cupo <= 0:
             return {"saltada": "tope del día", "enviados_hoy": hoy}
         lote = elegibles(cur, cupo)

@@ -133,6 +133,14 @@ def numeros() -> List[Dict[str, Any]]:
     return _llamar("GET", f"{PLATAFORMA}/whatsapp/phone_numbers").get("data", [])
 
 
+def estado_linea() -> Dict[str, Any]:
+    """Calidad del número según Meta (GREEN/YELLOW/RED) y su límite de personas por 24 h (TIER_2K…)."""
+    d = _llamar("GET", f"{META}/{_numero()}",
+                params={"fields": "quality_rating,whatsapp_business_manager_messaging_limit,status"})
+    return {"calidad": d.get("quality_rating"), "limite": d.get("whatsapp_business_manager_messaging_limit"),
+            "estado": d.get("status")}
+
+
 def salud() -> Dict[str, Any]:
     return _llamar("GET", f"{PLATAFORMA}/whatsapp/phone_numbers/{_numero()}/health")
 
