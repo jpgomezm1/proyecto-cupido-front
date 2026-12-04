@@ -706,12 +706,26 @@ def proxima_tanda(limite: int = 10) -> List[Dict[str, Any]]:
 # ── prospectos y rendimiento (Admin › WhatsApp › Prospectos) ─────────────────
 
 # En qué va cada prospecto, de lo más avanzado a lo menos. La primera que cumple gana.
+# Respuesta automática de WhatsApp Business (saludo o mensaje de ausencia del negocio): texto que llega
+# a los pocos segundos de nuestro mensaje, o que tiene la forma típica de esos saludos. Los botones de la
+# plantilla («Sí, quiero entrar», «No, gracias») son tipo 'button' y nunca cuentan como automáticos.
+_AUTO_PATRON = (r"gracias por (comunicarte|comunicarse|escribir|escribirnos|contactar|tu mensaje|su mensaje)"
+                r"|en (este momento|breve) (no|te|le|nos)|te (responderemos|responderé|contactaremos)"
+                r"|le (responderemos|contactaremos)|horario de atenci|mensaje autom|no estoy disponible"
+                r"|fuera (del|de) (horario|la oficina)")
+AUTO_SQL = f"""(m.direccion = 'in' AND m.tipo = 'text' AND (
+    m.texto ~* '{_AUTO_PATRON}'
+    OR (LENGTH(COALESCE(m.texto, '')) >= 30 AND m.ocurrido_at - (
+        SELECT MAX(o.ocurrido_at) FROM wa_mensajes o
+        WHERE o.hilo_id = m.hilo_id AND o.direccion = 'out' AND o.ocurrido_at <= m.ocurrido_at) <= INTERVAL '15 seconds')))"""
+
 ETAPAS = [
     ("registrado", "Se registró", "v.registrado_at IS NOT NULL"),
     ("ya_en_fynder", "Ya estaba en Fynder", "v.estado IN ('fundador', 'pago')"),
     ("no_quiere", "No quiere", "v.estado IN ('excluido', 'no_interesa')"),
     ("acepto", "Aceptó", "v.acepto_at IS NOT NULL"),
     ("respondio", "Respondió", "r.respondio"),
+    ("automatica", "Respuesta automática", "r.automatica"),
     ("reintento", "Reintento programado", "v.reintentar_despues > NOW() AND v.invitacion_at IS NULL"),
     ("reboto", "Rebotó", "u.estado = 'fallido'"),
     ("leido", "Leído", "u.estado = 'leido'"),
@@ -726,13 +740,21 @@ _BASE_PROSPECTOS = """
         FROM wa_mensajes m JOIN wa_hilos h ON h.id = m.hilo_id
         WHERE m.origen = 'campana'
         ORDER BY h.telefono_10, m.id DESC
-    ), r AS (
-        SELECT h.telefono_10, TRUE AS respondio, MAX(m.ocurrido_at) AS respondio_at
+    ), e AS (
+        SELECT h.telefono_10, m.texto, m.ocurrido_at, {auto} AS auto
         FROM wa_mensajes m JOIN wa_hilos h ON h.id = m.hilo_id
-        WHERE m.direccion = 'in' GROUP BY 1
+        WHERE m.direccion = 'in'
+    ), r AS (
+        SELECT telefono_10,
+               COALESCE(BOOL_OR(NOT auto), FALSE) AS respondio,
+               COALESCE(BOOL_OR(auto), FALSE) AND NOT COALESCE(BOOL_OR(NOT auto), FALSE) AS automatica,
+               MAX(ocurrido_at) FILTER (WHERE NOT auto) AS respondio_at,
+               (ARRAY_AGG(texto ORDER BY ocurrido_at DESC) FILTER (WHERE NOT auto))[1] AS respuesta,
+               (ARRAY_AGG(texto ORDER BY ocurrido_at DESC) FILTER (WHERE auto))[1] AS respuesta_auto
+        FROM e GROUP BY 1
     ), t AS (
         SELECT v.*, u.hilo_id, u.estado AS envio_estado, u.error AS envio_error, u.ocurrido_at AS envio_at,
-               r.respondio_at,
+               r.respondio_at, r.respuesta, r.respuesta_auto,
                CASE {casos} END AS etapa
         FROM ventas_agentes v
         LEFT JOIN ult u ON u.telefono_10 = v.telefono_10
@@ -743,7 +765,7 @@ _BASE_PROSPECTOS = """
 
 def _base_prospectos() -> str:
     casos = " ".join(f"WHEN {cond} THEN '{k}'" for k, _n, cond in ETAPAS)
-    return _BASE_PROSPECTOS.format(casos=casos)
+    return _BASE_PROSPECTOS.replace("{auto}", AUTO_SQL).replace("{casos}", casos)
 
 
 def prospectos(etapa: Optional[str] = None, q: Optional[str] = None, limite: int = 50,
@@ -763,7 +785,8 @@ def prospectos(etapa: Optional[str] = None, q: Optional[str] = None, limite: int
                    inmuebles_activos, pedidos_90d, ultima_actividad, notas, creado_at,
                    invitacion_at, acepto_at, registrado_at, reintentos, reintentar_despues, hilo_id,
                    envio_estado, envio_error->>'code' AS error_codigo, envio_error->>'message' AS error_mensaje,
-                   envio_at, respondio_at, user_id
+                   envio_at, respondio_at, user_id, LEFT(respuesta, 300) AS respuesta,
+                   LEFT(respuesta_auto, 300) AS respuesta_auto
             FROM t WHERE {' AND '.join(cond)}
             ORDER BY COALESCE(registrado_at, acepto_at, respondio_at, envio_at, invitacion_at) DESC NULLS LAST,
                      prioridad DESC, telefono_10
@@ -802,15 +825,17 @@ def rendimiento(dias: int = 14) -> Dict[str, Any]:
             WHERE m.origen = 'campana' AND m.ocurrido_at > NOW() - make_interval(days => %s)
             GROUP BY 1 ORDER BY 1
         """, (dias,))
-        respuestas = {r["dia"]: r["n"] for r in fetch_all(cur, """
+        resp_sql = """
             SELECT (primera AT TIME ZONE 'America/Bogota')::date AS dia, COUNT(*) AS n FROM (
                 SELECT h.telefono_10, MIN(m.ocurrido_at) AS primera
                 FROM wa_mensajes m JOIN wa_hilos h ON h.id = m.hilo_id
                 JOIN ventas_agentes v ON v.telefono_10 = h.telefono_10 AND v.invitacion_at IS NOT NULL
-                WHERE m.direccion = 'in' AND m.ocurrido_at >= v.invitacion_at
+                WHERE m.direccion = 'in' AND m.ocurrido_at >= v.invitacion_at AND {filtro}
                 GROUP BY 1
             ) x WHERE primera > NOW() - make_interval(days => %s) GROUP BY 1
-        """, (dias,))}
+        """
+        respuestas = {r["dia"]: r["n"] for r in fetch_all(cur, resp_sql.replace("{filtro}", f"NOT {AUTO_SQL}"), (dias,))}
+        automaticas = {r["dia"]: r["n"] for r in fetch_all(cur, resp_sql.replace("{filtro}", AUTO_SQL), (dias,))}
         aceptaron = {r["dia"]: r["n"] for r in fetch_all(cur, """
             SELECT (acepto_at AT TIME ZONE 'America/Bogota')::date AS dia, COUNT(*) AS n FROM ventas_agentes
             WHERE acepto_at > NOW() - make_interval(days => %s) GROUP BY 1
@@ -839,7 +864,7 @@ def rendimiento(dias: int = 14) -> Dict[str, Any]:
                                "presupuesto": c.get("tope_hoy") if d == hoy else None, "prueba": False}
         dias_salida.append({"dia": d.isoformat(), "hoy": d == hoy, **{k: x[k] for k in (
             "enviados", "entregados", "leidos", "rebotados", "en_camino", "presupuesto", "prueba")},
-            "respuestas": respuestas.get(d, 0), "aceptaron": aceptaron.get(d, 0), "registros": registros.get(d, 0)})
+            "respuestas": respuestas.get(d, 0), "automaticas": automaticas.get(d, 0), "aceptaron": aceptaron.get(d, 0), "registros": registros.get(d, 0)})
     # Plan: lo que queda de hoy y los próximos días hábiles.
     plan, quedan, i = [], por_enviar, previos
     hoy_row = next((x for x in dias_salida if x["hoy"]), None)
@@ -861,7 +886,7 @@ def rendimiento(dias: int = 14) -> Dict[str, Any]:
         quedan -= n
         i += 1
     tot = {k: sum(x[k] for x in dias_salida if not x["prueba"]) for k in
-           ("enviados", "entregados", "leidos", "rebotados", "respuestas", "aceptaron", "registros")}
+           ("enviados", "entregados", "leidos", "rebotados", "respuestas", "automaticas", "aceptaron", "registros")}
     return {"dias": dias_salida, "plan": plan, "por_enviar": por_enviar, "totales": tot,
             "tope_diario": tope, "tope_hoy": c.get("tope_hoy"), "motivo": c.get("motivo"), "activa": c.get("activa"),
             "termina": plan[-1]["dia"] if plan else None}
