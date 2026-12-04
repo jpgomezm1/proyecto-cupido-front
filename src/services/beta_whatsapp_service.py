@@ -572,9 +572,17 @@ def dar_acceso(tel: str, a: Dict[str, Any]) -> str:
     return "si"
 
 
+def link_bienvenida(nombre: Optional[str]) -> str:
+    return f"{FRONT}/bienvenida" + (f"?n={quote(nombre)}" if nombre else "")
+
+
 def mensaje_bienvenida(nombre: Optional[str]) -> str:
-    return (f"¡Ya estás en Fynder{f', {nombre}' if nombre else ''}! 🎉 Únete al grupo de agentes:\n{GRUPO_VIP}\n\n"
-            "Y escríbele a Findy qué busca tu cliente. Cualquier duda, me escribes por aquí.")
+    """Corto: la guía de cómo empezar (con el manual) y el grupo, dejando claro que no es para buscar."""
+    return (f"¡Ya estás en Fynder{f', {nombre}' if nombre else ''}! 🎉 Aquí ves cómo empezar:\n"
+            f"{link_bienvenida(nombre)}\n\n"
+            f"Y el manual, con todo lo que puedes hacer:\n{FRONT}/manual\n\n"
+            "Tus búsquedas se las pides a Findy, en la app. Si quieres, únete también al grupo de agentes, "
+            f"donde compartimos novedades y tips (no es para pedir inmuebles):\n{GRUPO_VIP}")
 
 
 def _bienvenida(tel: str) -> None:
