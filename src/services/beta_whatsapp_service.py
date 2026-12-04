@@ -54,7 +54,7 @@ def _plantilla() -> Optional[str]:
 
 
 def _idioma() -> str:
-    return os.getenv("FYNDER_BETA_PLANTILLA_IDIOMA", "es_CO")
+    return os.getenv("FYNDER_BETA_PLANTILLA_IDIOMA", "es")
 
 
 # ── la campaña ───────────────────────────────────────────────────────────────
