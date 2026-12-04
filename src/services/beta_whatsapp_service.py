@@ -2,7 +2,7 @@
 Invitaciones a la beta por WhatsApp (Kapso), migración 089.
 
 El worker llama `tanda()` a las :00 y :30. Reglas:
-  - Horario de Bogotá: lunes a viernes de 8 a. m. a 6 p. m.; sábado de 8 a. m. a 12 m.; domingo nada.
+  - Horario de Bogotá: lunes a viernes de 8 a. m. a 6 p. m.; sábado y domingo nada (dic-2026).
   - Tope diario (beta_campana.tope_diario, 50 por defecto), repartido entre los turnos que quedan
     del día para que no salgan todos de golpe.
   - Solo con la campaña activa (interruptor en Admin › Ventas) y la plantilla configurada.
@@ -43,7 +43,7 @@ from src.services.db import fetch_all, fetch_one, get_db, scalar
 
 TZ = timezone(timedelta(hours=-5), "America/Bogota")   # Colombia no tiene horario de verano
 # (hora de inicio, hora de fin) por día de la semana; lunes = 0. Domingo no está: no se manda.
-HORARIO = {0: (8, 18), 1: (8, 18), 2: (8, 18), 3: (8, 18), 4: (8, 18), 5: (8, 12)}
+HORARIO = {0: (8, 18), 1: (8, 18), 2: (8, 18), 3: (8, 18), 4: (8, 18)}   # sábado y domingo no
 # Subida gradual (dic-2026): el límite de Meta de la línea es TIER_2K (2.000 personas en 24 h, compartido con
 # las otras líneas del portafolio de irrelevant), pero son mensajes en frío: si mucha gente bloquea o reporta,
 # Meta baja la calidad y frena el número. Por eso: 100, 200 y 300 los tres primeros días con envíos, y después
@@ -95,7 +95,7 @@ def campana() -> Dict[str, Any]:
     c["actualizado_at"] = inbox._iso(c.get("actualizado_at"))
     c["plantilla"] = _plantilla()
     c["kapso"] = kapso.configurado()
-    c["horario"] = "L-V 8 a. m.–6 p. m. · sábado 8 a. m.–12 m. · domingo no"
+    c["horario"] = "L-V 8 a. m.–6 p. m. · sábado y domingo no"
     c["en_horario"] = turnos_restantes(datetime.now(TZ)) > 0
     with get_db() as db:
         c.update(tope_hoy(db.cursor, int(c.get("tope_diario") or 0)))
