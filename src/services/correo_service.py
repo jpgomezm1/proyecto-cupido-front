@@ -429,6 +429,53 @@ def resumen_alertas(nombre: str, email: str, alertas: List[Dict[str, Any]], mas_
                 f'color:{SUAVE};margin:18px 0 4px;">{_e(titulo)}</div>'
                 f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">{filas}</table>{mas}')
 
+    def bloque_compradores(items: List[Dict[str, Any]]) -> str:
+        """Compradores agrupados por inmueble, cada uno con su botón a la acción (dic-2026: 531 alertas de
+        compradores en un mes, 0 leídas y 0 contactos: la tarjeta abría el inmueble del propio agente y el
+        agente no sabía qué hacer con el correo)."""
+        if not items:
+            return ""
+        grupos: Dict[Any, List[Dict[str, Any]]] = {}
+        for a in items:
+            grupos.setdefault((a.get("propiedad") or {}).get("id"), []).append(a)
+        filas = []
+        for _pid, als in list(grupos.items())[:5]:
+            p = als[0].get("propiedad") or {}
+            n_c = len(als)
+            inmueble = p.get("titulo") or "tu inmueble"
+            ref = f"{_frontend()}/compartir/{p.get('id')}"
+            bloqueada = all(a.get("bloqueada") for a in als)
+            url = (f"{_frontend()}/app/cuenta/plan#planes" if bloqueada
+                   else f"{_frontend()}/app/findy?para=inmueble&q={quote(ref)}")
+            pide = ""
+            if not bloqueada:
+                mejor = max(als, key=lambda a: a.get("score") or 0)
+                texto = " ".join((mejor.get("detalle") or "").split())
+                if texto:
+                    pide = (f'<div style="font-size:13px;line-height:1.5;color:{TEXTO};margin-top:6px;padding:8px 10px;'
+                            f'background:#F6F5F1;border-radius:8px;">«{_e(texto[:160])}{"…" if len(texto) > 160 else ""}»</div>')
+            foto = (f'<img src="{_e(p["imagen_principal"])}" width="88" height="66" alt="" '
+                    f'style="display:block;border:0;border-radius:10px;object-fit:cover;" />') if p.get("imagen_principal") else ""
+            accion = "Mira qué buscan" if bloqueada else ("Ver el comprador y escribirle" if n_c == 1 else f"Ver los {n_c} compradores y escribirles")
+            filas.append(
+                f'<tr><td width="100" valign="top" style="padding:14px 12px 14px 0;"><a href="{_e(url)}">{foto}</a></td>'
+                f'<td valign="top" style="padding:14px 0;font-family:{FUENTE};border-bottom:1px solid #EEECE6;">'
+                f'<div style="font-size:15px;font-weight:600;color:{TEXTO};">'
+                f'{"Un comprador busca" if n_c == 1 else f"{n_c} compradores buscan"} algo como tu {_e(inmueble)}</div>'
+                + (f'<div style="font-size:13px;color:{SUAVE};margin-top:4px;">Con Negocio o Cierre ves qué piden y abres su contacto.</div>'
+                   if bloqueada else pide)
+                + f'<a href="{_e(url)}" style="display:inline-block;margin-top:8px;font-size:14px;font-weight:600;color:#088650;'
+                  f'text-decoration:none;">{_e(accion)} →</a></td></tr>')
+        return (f'<div style="font-family:{FUENTE};font-size:11px;font-weight:600;letter-spacing:2px;text-transform:uppercase;'
+                f'color:{SUAVE};margin:18px 0 4px;">Compradores para tus inmuebles</div>'
+                f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">{"".join(filas)}</table>'
+                f'<div style="font-family:{FUENTE};font-size:13px;font-weight:600;color:{TEXTO};margin:18px 0 0;">Cómo sacarle provecho</div>'
+                + _pasos([
+                    ("findy-busca", "1. Mira qué busca", "En Findy ves lo que pidió cada comprador y por qué encaja con tu inmueble."),
+                    ("llave", "2. Abre su contacto", "Con una llave hablas con el agente que tiene al comprador. Si el pedido ya no está vigente, no se cobra."),
+                    ("negocio", "3. Escríbele hoy", "Te dejamos el mensaje listo con el link de tu inmueble. Responder el mismo día es lo que cierra."),
+                ]))
+
     clientes = sorted({a["cliente"]["nombre"] for a in nuevos if a.get("cliente")})
     para = (", ".join(clientes[:3]) + (" y otros" if len(clientes) > 3 else "")) if clientes else ""
     if interes:
@@ -444,12 +491,15 @@ def resumen_alertas(nombre: str, email: str, alertas: List[Dict[str, Any]], mas_
                     "en la campana de la app.</span>") if mas_en_app > 0 else "")
     cuerpo = (_parrafo(f"{_e(n)}, esto es lo más importante desde tu último resumen.")
               + bloque("Les interesa a tus clientes", interes) + bloque("Para tus clientes", nuevos)
-              + bloque("Compradores para tus inmuebles", compradores) + bloque("Cambios de precio", precios) + mas
+              + bloque_compradores(compradores) + bloque("Cambios de precio", precios) + mas
               + _parrafo('<span style="color:#6B6B6B;font-size:12px;">Puedes apagar estos correos en Mi cuenta → Perfil.</span>'))
     titulo = ("Novedades para tus clientes" if (nuevos or interes)
               else "Compradores para tus inmuebles" if compradores else "Cambios de precio")
+    solo_compradores = compradores and not (nuevos or interes)
+    cta = (("Ver los compradores", f"{_frontend()}/app/inmuebles") if solo_compradores
+           else ("Verlas en Fynder", f"{_frontend()}/app/clientes"))
     html_ = _layout(preheader=intro, icono="findy-busca", eyebrow="Alertas de Fynder", titulo=titulo,
-                    intro=intro, cuerpo=cuerpo, cta=("Verlas en Fynder", f"{_frontend()}/app/clientes"))
+                    intro=intro, cuerpo=cuerpo, cta=cta)
     lineas = [f"- {a['titulo']} ({a['detalle']})" for a in alertas[:16]]
     texto = f"{n}, esto es lo nuevo en Fynder:\n\n" + "\n".join(lineas) + f"\n\n{_frontend()}/app/clientes"
     if interes:
