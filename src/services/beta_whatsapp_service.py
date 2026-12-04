@@ -162,7 +162,7 @@ def texto_plantilla() -> str:
             "Fynder es una red de agentes inmobiliarios de Medellín: ahí están los inmuebles que publican los "
             "colegas y lo que buscan sus clientes. Le escribes a Findy lo que necesita tu cliente y te muestra lo "
             "que hay; o le cuentas qué tienes y te dice quién lo está buscando.\n\n"
-            "En el video te muestro cómo funciona en un minuto. Crear tu cuenta es gratis y te regalamos 2 contactos "
+            "En el video ves cómo funciona en minuto y medio. Crear tu cuenta es gratis y te regalamos 2 contactos "
             "para que lo pruebes. ¿Te la creo?\n\n"
             "Si prefieres que no te escriba, toca «No, gracias».")
 
