@@ -16,7 +16,8 @@ y {{2}} el gancho con los datos del propio agente (sin contactos de nadie). Sus 
 
 Cuando responde (`al_recibir`), todo por WhatsApp:
   - «Sí, quiero entrar» / «sí» → le llega solo el link de registro de un toque: su celular queda
-    verificado, porque nos escribió desde él. Plan: la prueba normal (NO Fundador).
+    verificado, porque nos escribió desde él. Plan: Cierre gratis hasta el 15-ene-2027 (periodos con
+    precio 0, referencia 'invitacion-gratis'); después paga el precio normal si quiere seguir (NO Fundador).
   - Cuando crea la cuenta (`registrado`) → bienvenida con el grupo de agentes, el manual y Findy.
   - «No, gracias» / «no» / «stop» → 'excluido', confirmación y no se le vuelve a escribir.
   - Otra cosa (preguntas) → la contesta el asistente con IA (beta_asistente_service), que también
@@ -57,6 +58,9 @@ BOTON_SI = "Sí, quiero entrar"
 BOTON_NO = "No, gracias"
 BOTONES_SI_ANTERIORES = ("Quiero mi acceso",)      # la plantilla v1
 PLANTILLA_V1 = "fynder_beta_invitacion"            # sin video en el encabezado
+PLAN_GRATIS = "pro"                                # Cierre: 30 llaves al mes
+# Hasta el 15-ene-2027 al final del día en Bogotá, la misma fecha del plan Fundador.
+GRATIS_HASTA = datetime(2027, 1, 16, 5, 0, tzinfo=timezone.utc)
 GRUPO_VIP = os.getenv("FYNDER_GRUPO_VIP", "https://chat.whatsapp.com/FvTZaH4GEs5D2bwMQU4lrp")
 
 
@@ -164,12 +168,9 @@ def vista_previa(a: Dict[str, Any]) -> str:
 
 def texto_plantilla() -> str:
     return (f"Hola {{{{1}}}}, soy {FIRMA}, de Fynder. {{{{2}}}}\n\n"
-            "Fynder es una red de agentes inmobiliarios de Medellín: ahí están los inmuebles que publican los "
-            "colegas y lo que buscan sus clientes. Le escribes a Findy lo que necesita tu cliente y te muestra lo "
-            "que hay; o le cuentas qué tienes y te dice quién lo está buscando.\n\n"
-            "En el video ves cómo funciona en minuto y medio. Crear tu cuenta es gratis y te regalamos 2 contactos "
-            "para que lo pruebes. ¿Te la creo?\n\n"
-            "Si prefieres que no te escriba, toca «No, gracias».")
+            "Le escribes a Findy qué busca tu cliente y te lo encuentra entre los inmuebles de los colegas. "
+            "El video te lo muestra 👆\n\n"
+            "¿Quieres usarlo gratis?")
 
 
 def definicion_plantilla(nombre: str, handle_video: Optional[str] = None) -> Dict[str, Any]:
@@ -270,12 +271,50 @@ def registrado(user_id: int, tel: str) -> None:
         nuevo = bool(cur.rowcount)
         if nuevo:
             ventas._evento(cur, tel, "registrado", "Creó su cuenta con el link de la invitación", "whatsapp")
+            periodos = activar_gratis(cur, user_id)
+            if periodos:
+                ventas._evento(cur, tel, "plan_gratis", f"Cierre gratis hasta el 15-ene ({periodos} periodos)",
+                               "whatsapp")
         db.conn.commit()
     if nuevo and kapso.configurado():
         try:
             _bienvenida(tel)
         except Exception as e:  # noqa: BLE001 — la cuenta ya quedó creada; la bienvenida es un plus
             print(f"[BETA] no salió la bienvenida a …{tel[-4:]}: {e}")
+
+
+def activar_gratis(cur, user_id: int) -> int:
+    """Plan Cierre sin costo hasta GRATIS_HASTA, en periodos de 30 días (el último recortado a la fecha,
+    sin días de gracia: el 16-ene ya no tiene plan). Dentro de la transacción del caller. Devuelve
+    cuántos periodos creó (0 si ya pasó la fecha o ya los tenía)."""
+    from src.services import suscripcion_service as suscripciones
+    if scalar(cur, "SELECT 1 FROM suscripciones WHERE user_id = %s AND referencia_pago = 'invitacion-gratis'",
+              (user_id,)):
+        return 0
+    plan = fetch_one(cur, "SELECT * FROM planes WHERE codigo = %s", (PLAN_GRATIS,))
+    if not plan:
+        return 0
+    inicio = suscripciones._ahora()
+    tramos = []
+    while inicio < GRATIS_HASTA:
+        fin = min(inicio + timedelta(days=suscripciones.DIAS_PERIODO), GRATIS_HASTA)
+        if (GRATIS_HASTA - fin) < timedelta(days=3):     # no dejar un periodo de 1-2 días: se alarga este
+            fin = GRATIS_HASTA
+        tramos.append((inicio, fin))
+        inicio = fin
+    creados = 0
+    for i, (a, b) in enumerate(tramos):
+        if (b - a) < timedelta(days=1):
+            continue
+        gracia = b if b >= GRATIS_HASTA else b + timedelta(days=suscripciones.DIAS_GRACIA)
+        cur.execute("""
+            INSERT INTO suscripciones (user_id, plan_codigo, desbloqueos_incluidos, fotos_ia_incluidas, precio_cop,
+                                       inicio, fin, gracia_hasta, referencia_pago, notas, activada_por)
+            VALUES (%s, %s, %s, %s, 0, %s, %s, %s, 'invitacion-gratis', 'Invitación por WhatsApp: Cierre gratis '
+                    'hasta el 15 de enero', 'invitacion')
+        """, (user_id, PLAN_GRATIS, plan["desbloqueos_mes"], plan.get("fotos_ia") or 0, a, b, gracia))
+        creados += 1
+    return creados
 
 
 # ── la tanda ─────────────────────────────────────────────────────────────────
@@ -512,16 +551,17 @@ def dar_acceso(tel: str, a: Dict[str, Any]) -> str:
             ventas._evento(cur, tel, "acepto_beta", "Pidió entrar a Fynder", "whatsapp")
         db.conn.commit()
     _responder_solo(tel, (
-        f"¡Listo{f', {nombre}' if nombre else ''}! 🙌 Con este link creas tu cuenta en Fynder. Tu celular ya "
-        "quedó verificado: solo pones tu correo y una clave, y entras.\n\n"
+        f"¡Listo{f', {nombre}' if nombre else ''}! 🙌 Con este link creas tu cuenta en Fynder y quedas con el plan "
+        "Cierre gratis hasta el 15 de enero: 30 contactos al mes. Tu celular ya quedó verificado: solo pones tu "
+        "correo y una clave.\n\n"
         f"{link_registro(tel)}\n\n"
         f"El link es solo tuyo y sirve por {VIGENCIA_LINK_DIAS} días. Cualquier duda, me escribes por aquí."))
     return "si"
 
 
 def mensaje_bienvenida(nombre: Optional[str]) -> str:
-    return (f"¡Bienvenido a Fynder{f', {nombre}' if nombre else ''}! 🎉 Ya tienes tu cuenta y 2 llaves para abrir "
-            "tus primeros contactos.\n\n"
+    return (f"¡Bienvenido a Fynder{f', {nombre}' if nombre else ''}! 🎉 Ya tienes tu cuenta con el plan Cierre "
+            "gratis hasta el 15 de enero: 30 llaves al mes para abrir contactos.\n\n"
             f"1. Únete al grupo de agentes de Fynder: ahí compartimos datos del mercado y novedades.\n{GRUPO_VIP}\n\n"
             f"2. Escríbele a Findy lo que busca un cliente tuyo, como se lo dirías a un colega:\n{FRONT}/app/findy\n\n"
             f"3. El manual, por si quieres verlo todo en 5 minutos:\n{FRONT}/manual\n\n"

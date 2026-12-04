@@ -64,8 +64,10 @@ Por ahora Fynder trabaja solo con ventas, no con arriendos.
 # Cuánto cuesta (modelo de negocio)
 - Crear la cuenta, buscar, preguntarle a Findy y analizar el mercado es gratis.
 - Lo único que se paga es el CONTACTO (el celular) de quien tiene un inmueble o de quien hizo un pedido.
-  Para abrir un contacto se usa una «llave». Al crear la cuenta con el link de esta invitación le quedan
-  2 llaves de prueba.
+  Para abrir un contacto se usa una «llave».
+- A quien entra con el link de esta invitación le damos el plan Cierre GRATIS hasta el 15 de enero de 2027:
+  30 llaves al mes, todo incluido, sin tarjeta y sin cobro automático. Después del 15 de enero, si quiere
+  seguir, elige un plan; si no, se queda con lo gratis (buscar, preguntar, analizar).
 - Planes mensuales: Visita $50.000 al mes (7 llaves), Negocio $80.000 (15 llaves), Cierre $100.000 (30 llaves).
   También hay llaves sueltas que no vencen. El pago es solo en línea, con Wompi.
 - La llave no se gasta si el inmueble ya no está publicado (se verifica en vivo antes), si no hay un número
