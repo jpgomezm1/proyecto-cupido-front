@@ -254,6 +254,43 @@ def bienvenida(nombre: str, email: str, **kw) -> None:
     enviar(email, f"Bienvenido a Fynder, {n} 🔑", html_, texto, "bienvenida", **kw)
 
 
+def avisos_registro() -> List[str]:
+    """A quién le llega el aviso de cada cuenta nueva (FYNDER_AVISO_REGISTRO, separados por coma)."""
+    v = os.getenv("FYNDER_AVISO_REGISTRO", "jpgomez@stayirrelevant.com,hdrios321@gmail.com")
+    return [x.strip() for x in v.split(",") if x.strip()]
+
+
+def aviso_nuevo_registro(user_id: int, nombre: str, email: str, telefono: Optional[str], via: str,
+                         desde: Optional[str] = None, verificado: bool = False, **kw) -> None:
+    """Aviso interno (a los socios) de que alguien creó su cuenta. Nunca rompe el registro."""
+    try:
+        from src.services.db import get_db, scalar
+        with get_db() as db:
+            total = scalar(db.cursor, "SELECT COUNT(*) FROM chat_users WHERE activo") or 0
+            hoy = scalar(db.cursor, "SELECT COUNT(*) FROM chat_users WHERE fecha_creacion >= "
+                                    "(NOW() AT TIME ZONE 'America/Bogota')::date") or 0
+    except Exception:  # noqa: BLE001
+        total = hoy = None
+    n = (nombre or "").strip() or "Sin nombre"
+    cel = telefono or "—"
+    datos = [("Nombre", _e(n)), ("Correo", _e(email)), ("Celular", _e(cel) + (" ✓ verificado" if verificado else "")),
+             ("Cómo llegó", _e(via + (f" · {desde}" if desde and desde not in via else ""))),
+             ("Cuenta", f"#{user_id}")]
+    if total is not None:
+        datos.append(("Agentes en Fynder", f"{total:,}".replace(",", ".") + (f" · {hoy} hoy" if hoy else "")))
+    html_ = _layout(preheader=f"{n} acaba de crear su cuenta ({via}).", icono="findy-saludo",
+                    eyebrow="Nuevo registro", titulo=f"{_e(n)} se registró en Fynder",
+                    intro="Alguien nuevo entró a la red. Estos son sus datos.",
+                    cuerpo=_filas(datos), cta=("Ver agentes", f"{_frontend()}/admin/agentes"))
+    texto = (f"{n} se registró en Fynder.\n\nCorreo: {email}\nCelular: {cel}"
+             f"{' (verificado)' if verificado else ''}\nCómo llegó: {via}"
+             f"{f' · {desde}' if desde and desde not in via else ''}\nCuenta: #{user_id}"
+             + (f"\nAgentes en Fynder: {total}" if total is not None else "")
+             + f"\n\n{_frontend()}/admin/agentes")
+    for para in avisos_registro():
+        enviar(para, f"🆕 Nuevo registro: {n}", html_, texto, "aviso_registro", **kw)
+
+
 def pago_aprobado(nombre: str, email: str, pago: Dict[str, Any], **kw) -> None:
     if pago.get("tipo") == "paquete":
         return llave_comprada(nombre, email, pago, **kw)
@@ -398,6 +435,24 @@ def llave_comprada(nombre: str, email: str, pago: Dict[str, Any], **kw) -> None:
     enviar(email, "✅ Tu llave ya está lista", html_, texto, "pago_aprobado", **kw)
 
 
+# Links del correo de alertas: así PostHog cuenta cuántos llegan del correo a ver compradores y a abrir uno.
+_UTM_ALERTAS = "utm_source=correo&utm_medium=email&utm_campaign=alertas"
+
+
+def _hace_pedido(iso: Optional[str]) -> str:
+    """«hoy», «ayer», «hace 3 días»: qué tan fresco está un pedido (la frescura es lo que lo hace valioso)."""
+    from datetime import datetime, timezone
+    if not iso:
+        return ""
+    try:
+        f = datetime.fromisoformat(iso)
+        f = f if f.tzinfo else f.replace(tzinfo=timezone.utc)
+        d = (datetime.now(timezone.utc).astimezone(f.tzinfo).date() - f.date()).days
+    except ValueError:
+        return ""
+    return "hoy" if d <= 0 else "ayer" if d == 1 else f"hace {d} días"
+
+
 def resumen_alertas(nombre: str, email: str, alertas: List[Dict[str, Any]], mas_en_app: int = 0, **kw) -> None:
     """Lo nuevo para los clientes del agente, compradores para sus inmuebles y cambios de precio.
     `alertas` ya viene recortada a lo mejor (alertas_service.para_correo); `mas_en_app` es el resto."""
@@ -409,7 +464,7 @@ def resumen_alertas(nombre: str, email: str, alertas: List[Dict[str, Any]], mas_
 
     def tarjeta(a: Dict[str, Any]) -> str:
         p = a.get("propiedad") or {}
-        url = f"{_frontend()}/app/mercado?p={p.get('slug') or p.get('id')}"
+        url = f"{_frontend()}/app/mercado?p={p.get('slug') or p.get('id')}&{_UTM_ALERTAS}"
         foto = (f'<img src="{_e(p["imagen_principal"])}" width="88" height="66" alt="" '
                 f'style="display:block;border:0;border-radius:10px;object-fit:cover;" />') if p.get("imagen_principal") else ""
         color = "#088650" if a["tipo"] == "baja_precio" else TEXTO
@@ -445,8 +500,16 @@ def resumen_alertas(nombre: str, email: str, alertas: List[Dict[str, Any]], mas_
             inmueble = p.get("titulo") or "tu inmueble"
             ref = f"{_frontend()}/compartir/{p.get('id')}"
             bloqueada = all(a.get("bloqueada") for a in als)
-            url = (f"{_frontend()}/app/cuenta/plan#planes" if bloqueada
-                   else f"{_frontend()}/app/findy?para=inmueble&q={quote(ref)}")
+            url = (f"{_frontend()}/app/cuenta/plan?{_UTM_ALERTAS}#planes" if bloqueada
+                   else f"{_frontend()}/app/findy?para=inmueble&q={quote(ref)}&{_UTM_ALERTAS}")
+            # De dónde salió y cuándo: es lo que responde «¿y por qué tengo que escribirle yo?».
+            mas_fresco = min((a.get("pedido_fecha") or "9999" for a in als))
+            hace = _hace_pedido(mas_fresco if mas_fresco != "9999" else None)
+            de_fynder = all(a.get("origen") == "fynder" for a in als)
+            origen = (("Lo pidió un agente de Fynder" if n_c == 1 else "Los pidieron agentes de Fynder") if de_fynder
+                      else ("Un colega lo publicó" if n_c == 1 else "Colegas los publicaron") + " en un grupo de agentes")
+            sello = (f'<div style="font-size:12px;font-weight:600;color:#088650;margin-bottom:3px;">'
+                     f'{_e(origen)}{(" · " + _e(hace)) if hace else ""}</div>')
             pide = ""
             if not bloqueada:
                 mejor = max(als, key=lambda a: a.get("score") or 0)
@@ -460,19 +523,23 @@ def resumen_alertas(nombre: str, email: str, alertas: List[Dict[str, Any]], mas_
             filas.append(
                 f'<tr><td width="100" valign="top" style="padding:14px 12px 14px 0;"><a href="{_e(url)}">{foto}</a></td>'
                 f'<td valign="top" style="padding:14px 0;font-family:{FUENTE};border-bottom:1px solid #EEECE6;">'
-                f'<div style="font-size:15px;font-weight:600;color:{TEXTO};">'
-                f'{"Un comprador busca" if n_c == 1 else f"{n_c} compradores buscan"} algo como tu {_e(inmueble)}</div>'
+                + sello
+                + f'<div style="font-size:15px;font-weight:600;color:{TEXTO};">'
+                f'{"Tiene un comprador que busca" if n_c == 1 else f"Tienen {n_c} compradores que buscan"} algo como tu {_e(inmueble)}</div>'
                 + (f'<div style="font-size:13px;color:{SUAVE};margin-top:4px;">Con Negocio o Cierre ves qué piden y abres su contacto.</div>'
                    if bloqueada else pide)
                 + f'<a href="{_e(url)}" style="display:inline-block;margin-top:8px;font-size:14px;font-weight:600;color:#088650;'
                   f'text-decoration:none;">{_e(accion)} →</a></td></tr>')
         return (f'<div style="font-family:{FUENTE};font-size:11px;font-weight:600;letter-spacing:2px;text-transform:uppercase;'
                 f'color:{SUAVE};margin:18px 0 4px;">Compradores para tus inmuebles</div>'
+                f'<div style="font-family:{FUENTE};font-size:13px;line-height:1.55;color:{SUAVE};margin:0 0 4px;">'
+                'Fynder lee los pedidos que los colegas publican en los grupos de agentes. Casi ninguno está en Fynder, '
+                'así que no ven tu inmueble: llégales tú primero.</div>'
                 f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">{"".join(filas)}</table>'
                 f'<div style="font-family:{FUENTE};font-size:13px;font-weight:600;color:{TEXTO};margin:18px 0 0;">Cómo sacarle provecho</div>'
                 + _pasos([
                     ("findy-busca", "1. Mira qué busca", "En Findy ves lo que pidió cada comprador y por qué encaja con tu inmueble."),
-                    ("llave", "2. Abre su contacto", "Con una llave hablas con el agente que tiene al comprador. Si el pedido ya no está vigente, no se cobra."),
+                    ("llave", "2. Abre su contacto", "Con una llave te llega el contacto del colega que tiene al comprador. Si el pedido ya no está vigente, no se cobra."),
                     ("negocio", "3. Escríbele hoy", "Te dejamos el mensaje listo con el link de tu inmueble. Responder el mismo día es lo que cierra."),
                 ]))
 
@@ -481,7 +548,8 @@ def resumen_alertas(nombre: str, email: str, alertas: List[Dict[str, Any]], mas_
     if interes:
         intro = f"{len(interes)} {'inmueble le interesó' if len(interes) == 1 else 'inmuebles les interesaron'} a tus clientes."
     elif nuevos:
-        intro = f"Entraron {len(nuevos)} {'inmueble' if len(nuevos) == 1 else 'inmuebles'} para {_e(para)}."
+        intro = (f"Entraron {len(nuevos)} {'inmueble' if len(nuevos) == 1 else 'inmuebles'} para {_e(para)}." if para
+                 else f"{'Un colega de Fynder tiene algo' if len(nuevos) == 1 else 'Colegas de Fynder tienen inmuebles'} para tu pedido.")
     elif compradores:
         intro = (f"{'Hay un comprador' if len(compradores) == 1 else f'Hay {len(compradores)} compradores'} "
                  "que encajan con tus inmuebles.")
@@ -496,8 +564,8 @@ def resumen_alertas(nombre: str, email: str, alertas: List[Dict[str, Any]], mas_
     titulo = ("Novedades para tus clientes" if (nuevos or interes)
               else "Compradores para tus inmuebles" if compradores else "Cambios de precio")
     solo_compradores = compradores and not (nuevos or interes)
-    cta = (("Ver los compradores", f"{_frontend()}/app/inmuebles") if solo_compradores
-           else ("Verlas en Fynder", f"{_frontend()}/app/clientes"))
+    cta = (("Ver los compradores", f"{_frontend()}/app/inmuebles?{_UTM_ALERTAS}") if solo_compradores
+           else ("Verlas en Fynder", f"{_frontend()}/app/clientes?{_UTM_ALERTAS}"))
     html_ = _layout(preheader=intro, icono="findy-busca", eyebrow="Alertas de Fynder", titulo=titulo,
                     intro=intro, cuerpo=cuerpo, cta=cta)
     lineas = [f"- {a['titulo']} ({a['detalle']})" for a in alertas[:16]]

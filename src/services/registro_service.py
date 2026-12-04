@@ -134,6 +134,9 @@ def registrar(nombre: str, email: str, clave: str, telefono: str, acepta_termino
     eventos.registrar_uno(user_id, "cuenta_creada",
                           {"desde": desde if desde in eventos.ORIGENES_REGISTRO else "directo"})
     correo_service.bienvenida(nombre, email)
+    correo_service.aviso_nuevo_registro(
+        user_id, nombre, email, ("+57" + tel_invitacion) if tel_invitacion else telefono,
+        via="Invitación por WhatsApp" if tel_invitacion else "Web", desde=desde, verificado=bool(tel_invitacion))
     res: Dict[str, Any] = {"ok": True, "user_id": user_id, "email": email}
     if tel_invitacion:
         eventos.registrar_uno(user_id, "celular_verificado")

@@ -107,6 +107,12 @@ def self_register(nombre: str, email: str, telefono: Optional[str] = None,
         """, (token, user_id, label))
         db.conn.commit()
 
+    try:
+        from src.services import correo_service
+        correo_service.aviso_nuevo_registro(user_id, nombre, email, telefono, via="Desde Claude o ChatGPT (MCP)")
+    except Exception as e:  # noqa: BLE001 — el aviso nunca bloquea la cuenta
+        print(f"[MCP-SIGNUP] aviso de registro falló: {e}")
+
     return {
         "ok": True,
         "token": token,
