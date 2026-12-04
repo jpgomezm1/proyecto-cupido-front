@@ -11,6 +11,7 @@ API del admin para el modelo actual (suscripción + llaves). Solo lectura.
     GET /api/admin/negocio/tablero?dias=30      → tablero de uso (base de Fynder)
     GET /api/admin/negocio/tablero/posthog      → tablero de uso (PostHog)
     GET /api/admin/negocio/uso/embudo|funciones|agentes?dias= → Admin › Uso (uso_service)
+    GET /api/admin/negocio/uso/reporte?dias=30   → Admin › Uso › Reporte, el reporte de uso en vivo
 
 Protegido con el JWT del admin (`proteger_admin` en main.py): trae datos de
 contacto de agentes, que es lo que Fynder cobra.
@@ -354,6 +355,16 @@ def uso_agentes():
         return _ok(agentes(_int('dias', 30, minimo=7, maximo=180)))
     except Exception as e:  # noqa: BLE001
         return _fallo(e, 'uso_agentes')
+
+
+@admin_negocio_bp.route('/uso/reporte', methods=['GET'])
+def uso_reporte():
+    """El reporte de uso completo, en vivo (reporte_uso_service; se guarda 5 min, fresco=1 lo recalcula)."""
+    try:
+        from src.services.reporte_uso_service import reporte
+        return _ok(reporte(_int('dias', 30, minimo=7, maximo=180), fresco=request.args.get('fresco') == '1'))
+    except Exception as e:  # noqa: BLE001
+        return _fallo(e, 'uso_reporte')
 
 
 @admin_negocio_bp.route('/vitrina/candidatos', methods=['GET'])
