@@ -484,6 +484,8 @@ def resumen_alertas(nombre: str, email: str, alertas: List[Dict[str, Any]], mas_
                 f'color:{SUAVE};margin:18px 0 4px;">{_e(titulo)}</div>'
                 f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">{filas}</table>{mas}')
 
+    primero: List[str] = []   # el link del primer comprador: también es el del botón grande
+
     def bloque_compradores(items: List[Dict[str, Any]]) -> str:
         """Compradores agrupados por inmueble, cada uno con su botón a la acción (dic-2026: 531 alertas de
         compradores en un mes, 0 leídas y 0 contactos: la tarjeta abría el inmueble del propio agente y el
@@ -494,14 +496,21 @@ def resumen_alertas(nombre: str, email: str, alertas: List[Dict[str, Any]], mas_
         for a in items:
             grupos.setdefault((a.get("propiedad") or {}).get("id"), []).append(a)
         filas = []
+        primero.clear()
         for _pid, als in list(grupos.items())[:5]:
             p = als[0].get("propiedad") or {}
             n_c = len(als)
             inmueble = p.get("titulo") or "tu inmueble"
             ref = f"{_frontend()}/compartir/{p.get('id')}"
             bloqueada = all(a.get("bloqueada") for a in als)
+            # Directo al pedido del correo (dic-2026, grupo: «me lleva a mi inventario, mas no al pedido»): Buscar
+            # abre los compradores de ese inmueble con ESE pedido primero.
+            top = max(als, key=lambda a: a.get("score") or 0)
             url = (f"{_frontend()}/app/cuenta/plan?{_UTM_ALERTAS}#planes" if bloqueada
-                   else f"{_frontend()}/app/findy?para=inmueble&q={quote(ref)}&{_UTM_ALERTAS}")
+                   else f"{_frontend()}/app/findy?para=inmueble&q={quote(ref)}"
+                        f"{'&pedido=' + str(top['pedido_id']) if top.get('pedido_id') else ''}&{_UTM_ALERTAS}")
+            if not primero:
+                primero.append(url)
             # De dónde salió y cuándo: es lo que responde «¿y por qué tengo que escribirle yo?».
             mas_fresco = min((a.get("pedido_fecha") or "9999" for a in als))
             hace = _hace_pedido(mas_fresco if mas_fresco != "9999" else None)
@@ -564,7 +573,8 @@ def resumen_alertas(nombre: str, email: str, alertas: List[Dict[str, Any]], mas_
     titulo = ("Novedades para tus clientes" if (nuevos or interes)
               else "Compradores para tus inmuebles" if compradores else "Cambios de precio")
     solo_compradores = compradores and not (nuevos or interes)
-    cta = (("Ver los compradores", f"{_frontend()}/app/inmuebles?{_UTM_ALERTAS}") if solo_compradores
+    cta = (("Ver el comprador" if len(compradores) == 1 else "Ver el primer comprador",
+            primero[0] if primero else f"{_frontend()}/app/inmuebles?{_UTM_ALERTAS}") if solo_compradores
            else ("Verlas en Fynder", f"{_frontend()}/app/clientes?{_UTM_ALERTAS}"))
     html_ = _layout(preheader=intro, icono="findy-busca", eyebrow="Alertas de Fynder", titulo=titulo,
                     intro=intro, cuerpo=cuerpo, cta=cta)
